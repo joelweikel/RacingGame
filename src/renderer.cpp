@@ -961,7 +961,7 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
         projection[0][0] *= widthFit;
         projection[1][1] *= heightFit;
         projection[2][0] = -0.43f * widthFit;
-        projection[2][1] = (scene.titleDrift ? 0.10f : -0.02f) * heightFit;
+        projection[2][1] = (scene.titleDrift ? 0.10f : scene.garage ? -0.25f : -0.02f) * heightFit;
     }
     const glm::mat4 viewProjection = projection * view;
     if (camp) {
@@ -1097,8 +1097,8 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
         camp_->drawProps([&](const MeshBuffer& prop, GLuint buffer, GLsizei count) {
             draw(prop, identity, night, false, buffer, count);
         });
-        const auto& outlets = car.setup.diesel ? asset.dieselExhaust : asset.gasolineExhaust;
-        const float rpmFraction = (car.rpm - idleRpm) / (powertrainSpec(asset.model, car.setup.diesel).torqueCurve.back().rpm - idleRpm);
+        const auto& outlets = car.setup.isDiesel() ? asset.dieselExhaust : asset.gasolineExhaust;
+        const float rpmFraction = (car.rpm - idleRpm) / (engineSpec(asset.model, car.setup.engine).torqueCurve.back().rpm - idleRpm);
         const float exhaustFlow = car.engineLoad * glm::smoothstep(0.08f, 0.8f, rpmFraction);
         camp_->grass().draw(viewProjection, lighting, lamps, camp->origin(), scene.time, night, outlets, bodyModel, exhaustFlow);
         glUseProgram(program_);

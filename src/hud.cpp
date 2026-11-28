@@ -44,7 +44,7 @@ void indicators(UiDraw& ui, UiBox view, std::string_view course, std::string_vie
     }
 }
 
-void galeHud(UiDraw& ui, glm::vec2 corner, const CarState& car, const CarSpec& spec, std::string_view speed)
+void galeHud(UiDraw& ui, glm::vec2 corner, const CarState& car, const EngineSpec& spec, std::string_view speed)
 {
     constexpr glm::vec2 size{338, 145};
     const auto p = corner - size;
@@ -81,7 +81,7 @@ glm::vec2 dialPoint(float angle)
     return {std::cos(angle), std::sin(angle)};
 }
 
-void tachometer(UiDraw& ui, glm::vec2 center, const CarState& car, const CarSpec& spec, bool active)
+void tachometer(UiDraw& ui, glm::vec2 center, const CarState& car, const EngineSpec& spec, bool active)
 {
     constexpr float start = pi * 0.75f, sweep = pi * 1.5f;
     const int thousands = static_cast<int>(std::ceil(spec.torqueCurve.back().rpm / 1000.0f));
@@ -143,7 +143,7 @@ void digitalSpeed(UiDraw& ui, glm::vec2 p, std::string_view speed)
     }
 }
 
-void slimHud(UiDraw& ui, glm::vec2 corner, const CarState& car, const CarSpec& spec, std::string_view speed, bool active)
+void slimHud(UiDraw& ui, glm::vec2 corner, const CarState& car, const EngineSpec& spec, std::string_view speed, bool active)
 {
     const auto p = corner - glm::vec2(170, 148);
     frame(ui, {p.x, p.y, 170, 120}, 15, false);
@@ -164,16 +164,16 @@ void slimHud(UiDraw& ui, glm::vec2 corner, const CarState& car, const CarSpec& s
 void drawHud(UiDraw& ui, const CarState& car, CarModel model, std::string_view course,
              std::string_view pauseKey, bool active)
 {
-    const auto& spec = powertrainSpec(model, car.setup.diesel);
+    const auto& spec = engineSpec(model, car.setup.engine);
     const auto view = ui.viewportBounds();
     const glm::vec2 corner{view.x + view.w - 25, view.y + view.h - 25};
     const auto mph = std::min(999L, std::lround(glm::length(car.velocity) * metersPerSecondToMph));
     const auto speed = std::to_string(mph);
     const bool gale = model == CarModel::Gale;
-    indicators(ui, view, course, spec.name, pauseKey, active, gale);
+    indicators(ui, view, course, carSpec(model).name, pauseKey, active, gale);
     if (gale) galeHud(ui, corner, car, spec, speed);
     else slimHud(ui, corner, car, spec, speed, active);
-    if (car.setup.diesel) {
+    if (spec.boostBar > 0.0f) {
         const glm::vec2 position = corner - glm::vec2(gale ? 175.0f : 166.0f, gale ? 163.0f : 178.0f);
         const auto tenths = static_cast<int>(std::lround(car.boost * 10.0f));
         ui.rounded({position.x - 8, position.y - 4, 172, 26}, 6, {0.02f, 0.025f, 0.035f, 0.88f});

@@ -12,7 +12,7 @@ public:
     using Stereo = std::array<float, 2>;
 
     EngineSound();
-    void select(CarModel model);
+    void select(CarModel model, EngineChoice choice);
     Stereo sample(float rpm, float load, float cut, float noise);
     void afterfire(float strength);
 
@@ -26,6 +26,7 @@ private:
     std::array<std::array<std::array<Pulse, 2>, 2>, 2> pulses_{};
     std::array<std::array<float, delayLength>, 2> exhaust_{};
     CarModel model_ = CarModel::SlimRider;
+    EngineChoice choice_ = EngineChoice::Stock;
     std::size_t sampleIndex_ = 0, nextCylinder_ = 0;
     float crank_ = 0.0f;
     float idleDrift_ = 0.0f, turbulence_ = 0.0f;

@@ -159,10 +159,10 @@ void TireEffects::update(const CarAsset& asset, const CarState& car, float dt, c
         return puff.time >= puff.lifetime;
     }), smoke_.end());
 
-    const float exhaust = car.setup.diesel ? car.soot : (car.afterfire > 0.0f ? 1.0f : 0.0f);
-    const auto& outlets = car.setup.diesel ? asset.dieselExhaust : asset.gasolineExhaust;
+    const float exhaust = car.setup.isDiesel() ? car.soot : (car.afterfire > 0.0f ? 1.0f : 0.0f);
+    const auto& outlets = car.setup.isDiesel() ? asset.dieselExhaust : asset.gasolineExhaust;
     if (exhaust > 0.0f && !outlets.empty()) {
-        const bool diesel = car.setup.diesel;
+        const bool diesel = car.setup.isDiesel();
         const auto model = bodyTransform(asset, car, vehicleTransform(asset, car, camp != nullptr));
         exhaustCredit_ += exhaust * (diesel ? 56.0f : 110.0f) * dt;
         while (exhaustCredit_ >= 1.0f) {

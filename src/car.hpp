@@ -16,14 +16,17 @@ struct Vertex {
 };
 
 enum class LightControl { Always, Headlamp, Night, Brake };
-enum class CarPart { Always, HoodIntake, Wing, Splitter, Gasoline, Diesel };
+enum class CarPart { Always, HoodIntake, Wing, StockWing, Splitter, Gasoline, Diesel };
+enum class EngineChoice { Stock, Diesel, Joeltech };
 
 struct CarSetup {
     glm::ivec3 paint{-1}; // -1 uses the authored color. Custom channels use sRGB bytes.
     bool hoodIntake = false;
     bool wing = false;
     bool splitter = false;
-    bool diesel = false;
+    EngineChoice engine = EngineChoice::Stock;
+
+    bool isDiesel() const { return engine == EngineChoice::Diesel; }
 
     bool shows(CarPart part) const;
 };
@@ -56,7 +59,8 @@ struct MeshPart {
     float alphaCutoff = -1.0f;
 };
 
-enum class CarModel { SlimRider, Gale };
+enum class CarModel { SlimRider, Gale, SlimCruiser };
+inline constexpr std::size_t carModelCount = 3;
 
 struct TorquePoint {
     float rpm;
@@ -73,6 +77,14 @@ struct CarSpec {
     float centerOfGravityHeight;
     float frontWeightFraction;
     float rearDriveFraction;
+    bool onDemandAwd = false;
+};
+
+struct EngineSpec {
+    std::string_view name;
+    std::string_view details;
+    float finalDrive;
+    float boostBar;
     float upshiftRpm;
     float downshiftRpm;
     std::array<TorquePoint, 6> torqueCurve;
@@ -101,7 +113,13 @@ struct CarAsset {
 };
 
 const CarSpec& carSpec(CarModel model);
-const CarSpec& powertrainSpec(CarModel model, bool diesel);
+const EngineSpec& engineSpec(CarModel model, EngineChoice choice = EngineChoice::Stock);
+int engineChoiceCount(CarModel model);
+float engineTorque(const EngineSpec& engine, float rpm);
+float engineHorsepower(float rpm, float torque);
+float peakHorsepower(const EngineSpec& engine);
+inline constexpr float intakeTorqueMultiplier = 1.03f;
+std::vector<CarModel> availableCars(const std::filesystem::path& assets);
 CarAsset loadCar(const std::filesystem::path& path, CarModel model = CarModel::SlimRider);
 CarAsset loadGameCar(const std::filesystem::path& assets, CarModel model);
 std::vector<MeshPart> loadScenery(const std::filesystem::path& path);

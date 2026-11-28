@@ -471,7 +471,7 @@ void smokeTestGarage(const CarAsset& asset, TireEffects& effects)
 {
     if (asset.gasolineExhaust.empty()) return; // Legacy exports have no exhaust markers.
     const bool gale = asset.model == CarModel::Gale;
-    if (asset.gasolineExhaust.size() != (gale ? 2u : 1u) ||
+    if (asset.gasolineExhaust.size() != (asset.model == CarModel::SlimRider ? 1u : 2u) ||
         asset.dieselExhaust.size() != (gale ? 2u : 1u) || (gale && asset.wheel.size() < 6)) {
         throw std::runtime_error("Missing authored exhaust sockets or Gale wheel components");
     }
@@ -480,6 +480,13 @@ void smokeTestGarage(const CarAsset& asset, TireEffects& effects)
             return part.carPart == option;
         })) throw std::runtime_error("Missing authored garage option");
     }
+    const auto bodyPaint = std::find_if(asset.body.begin(), asset.body.end(), [](const MeshPart& part) {
+        return part.surface.paint;
+    });
+    if (bodyPaint != asset.body.end() && !asset.brakeCaliper.empty() &&
+        std::none_of(asset.brakeCaliper.begin(), asset.brakeCaliper.end(), [&](const MeshPart& part) {
+            return part.surface.paint && part.surface.color == bodyPaint->surface.color;
+        })) throw std::runtime_error("Brake caliper paint does not match the body");
 
     CarState stock, intake;
     intake.setup.hoodIntake = true;
@@ -501,7 +508,7 @@ void smokeTestGarage(const CarAsset& asset, TireEffects& effects)
     }
 
     CarState diesel;
-    diesel.setup.diesel = true;
+    diesel.setup.engine = EngineChoice::Diesel;
     const DriveInput rev{1.0f, 0.0f, true};
     for (int step = 0; step < 20; ++step) {
         drive(diesel, asset, rev, fixedStep);
@@ -529,6 +536,41 @@ void smokeTestGarage(const CarAsset& asset, TireEffects& effects)
     }
     if (effects.smokeCount() == 0) throw std::runtime_error("Gasoline shift failed to emit exhaust flame");
     effects.clear();
+}
+
+void smokeTestCruiser(const CarAsset& asset, Renderer& renderer, TireEffects& effects, GLFWwindow* window)
+{
+    const auto stockWing = std::find_if(asset.body.begin(), asset.body.end(), [](const MeshPart& part) {
+        return part.carPart == CarPart::StockWing;
+    });
+    const CarSetup stock{};
+    CarSetup upgraded;
+    upgraded.wing = true;
+    if (stockWing == asset.body.end() || !stock.shows(CarPart::StockWing) || stock.shows(CarPart::Wing) ||
+        upgraded.shows(CarPart::StockWing) || !upgraded.shows(CarPart::Wing)) {
+        throw std::runtime_error("Stock and upgraded wing visibility check failed");
+    }
+
+    CarState car;
+    for (int step = 0; step < 60; ++step) drive(car, asset, {0.2f}, fixedStep);
+    if (car.rearDriveFraction != 0.0f || car.velocity.x <= 0.0f) {
+        throw std::runtime_error("Slim Cruiser failed to drive the front axle at part throttle");
+    }
+    for (int step = 0; step < 60; ++step) drive(car, asset, {1.0f}, fixedStep);
+    if (car.rearDriveFraction < 0.40f || car.rearDriveFraction >= 0.50f || car.boost <= 0.0f) {
+        throw std::runtime_error("Slim Cruiser failed to engage front-biased AWD or build gasoline boost");
+    }
+    for (int step = 0; step < 60; ++step) drive(car, asset, {}, fixedStep);
+    if (car.rearDriveFraction != 0.0f) throw std::runtime_error("Slim Cruiser failed to disengage the rear axle");
+
+    const auto& base = engineSpec(asset.model);
+    const auto& swap = engineSpec(asset.model, EngineChoice::Joeltech);
+    if (peakHorsepower(swap) <= peakHorsepower(base) || swap.torqueCurve.back().rpm <= base.torqueCurve.back().rpm) {
+        throw std::runtime_error("Slim Cruiser inline-five upgrade failed its power and redline checks");
+    }
+    car.setup.engine = EngineChoice::Joeltech;
+    renderer.render(asset, car, ChaseCamera{}, effects, 320, 240, false);
+    glfwSwapBuffers(window);
 }
 
 void smokeTestGale(const CarAsset& asset, Renderer& renderer, TireEffects& effects, GLFWwindow* window)
@@ -737,7 +779,7 @@ class Game {
 public:
     Game(Window gameWindow, const std::filesystem::path& assetDirectory, CarAsset initialAsset)
         : window(std::move(gameWindow)), assets(assetDirectory), controls(window.get()),
-          menu(initialAsset.model, std::filesystem::is_regular_file(assets / carSpec(CarModel::Gale).assetFile), assets),
+          menu(initialAsset.model, assets),
           ui(assets), audio(assets)
     {
         const auto i = static_cast<std::size_t>(initialAsset.model);
@@ -884,8 +926,8 @@ private:
     Controls controls;
     Menu menu;
     UiDraw ui;
-    std::array<CarAsset, 2> cars;
-    std::array<std::unique_ptr<Renderer>, 2> renderers;
+    std::array<CarAsset, carModelCount> cars;
+    std::array<std::unique_ptr<Renderer>, carModelCount> renderers;
     TireEffects effects;
     TitleDrift titleDrift;
     GameAudio audio;
@@ -933,8 +975,12 @@ void run(const std::filesystem::path& assets, CarModel model, bool smoke, bool c
             smokeTestCamp(asset, renderer, effects, window.get());
             return;
         }
-        smokeTestHandling(asset);
         smokeTestGarage(asset, effects);
+        if (model == CarModel::SlimCruiser) {
+            smokeTestCruiser(asset, renderer, effects, window.get());
+            return;
+        }
+        smokeTestHandling(asset);
         if (model == CarModel::Gale) {
             smokeTestGale(asset, renderer, effects, window.get());
         } else {
@@ -994,6 +1040,8 @@ int main(int argc, char** argv)
                 campTest = true;
             } else if (argument == "--gale") {
                 model = CarModel::Gale;
+            } else if (argument == "--slim-cruiser") {
+                model = CarModel::SlimCruiser;
             }
         }
 #ifdef __EMSCRIPTEN__

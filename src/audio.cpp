@@ -78,7 +78,9 @@ struct GameAudio::Playback {
     bool open = false;
     std::atomic<float> targetRpm{idleRpm}, targetThrottle{0.0f}, targetSlip{0.0f}, targetSpeed{0.0f}, targetGain{0.0f};
     std::atomic<float> targetTurbo{0.0f}, targetBoost{0.0f};
-    std::atomic<bool> gale{false}, shifting{false}, diesel{false}, afterfire{false};
+    std::atomic<CarModel> model{CarModel::SlimRider};
+    std::atomic<EngineChoice> engineChoice{EngineChoice::Stock};
+    std::atomic<bool> shifting{false}, afterfire{false};
 
     EngineSound engine;
     std::array<Loop, galeRecordings.size()> recordings;
@@ -150,13 +152,15 @@ struct GameAudio::Playback {
         const float sliding = targetSlip.load(std::memory_order_relaxed);
         const float velocity = targetSpeed.load(std::memory_order_relaxed);
         const float volume = targetGain.load(std::memory_order_relaxed);
-        const bool flatPlane = gale.load(std::memory_order_relaxed);
-        const bool compressionIgnition = diesel.load(std::memory_order_relaxed);
+        const auto carModel = model.load(std::memory_order_relaxed);
+        const auto choice = engineChoice.load(std::memory_order_relaxed);
+        const bool flatPlane = carModel == CarModel::Gale;
+        const bool compressionIgnition = choice == EngineChoice::Diesel;
         const bool shift = shifting.load(std::memory_order_relaxed);
         const bool fire = afterfire.load(std::memory_order_relaxed);
         const float shaft = targetTurbo.load(std::memory_order_relaxed);
         const float pressure = targetBoost.load(std::memory_order_relaxed);
-        engine.select(flatPlane ? CarModel::Gale : CarModel::SlimRider);
+        engine.select(carModel, choice);
         if (volume == 0.0f || compressionIgnition) {
             pops = 0;
         } else if (fire && !lastAfterfire) {
@@ -249,8 +253,8 @@ void GameAudio::update(CarModel model, const CarState& car, bool driving)
     const float speed = glm::length(car.velocity);
     const float motion = smooth(1.0f, 6.0f, speed);
     const float load = driving ? car.engineLoad : 0.0f;
-    playback_->gale.store(model == CarModel::Gale, std::memory_order_relaxed);
-    playback_->diesel.store(car.setup.diesel, std::memory_order_relaxed);
+    playback_->model.store(model, std::memory_order_relaxed);
+    playback_->engineChoice.store(car.setup.engine, std::memory_order_relaxed);
     playback_->afterfire.store(driving && car.afterfire > 0.0f, std::memory_order_relaxed);
     playback_->targetTurbo.store(driving ? car.turboSpeed : 0.0f, std::memory_order_relaxed);
     playback_->targetBoost.store(driving ? car.boost : 0.0f, std::memory_order_relaxed);

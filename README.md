@@ -2,26 +2,35 @@
 
 A WIP multiplayer party racing game set in the MMORP universe. Planned targets are WebAssembly, Wii U, and native PC with advanced graphics.
 
-![Dark-blue Gale on Dustline Oval with the front splitter and rear wing equipped](screenshots/gale.png)
+![Blue Joeltech Gale on Dustline Oval with the splitter and rear wing equipped](screenshots/gale.png)
 
-<img src="screenshots/slimrider.png" alt="SlimRider kicking up sand off Dustline Oval" width="49%">
+<img src="screenshots/slimrider.png" alt="Red SlimRider on Dustline Oval" width="49%">
+<img src="screenshots/slim-cruiser.png" alt="Teal Slim Cruiser on Dustline Oval" width="49%">
+
+- **Joeltech Gale** has a mid-engine 3.9 L flat-plane V8 and 30:70 front-to-rear AWD.
+- **Slim Motorsports SlimRider** has a 7.2 L V10 and rear-wheel drive.
+- **Slim Motorsports Slim Cruiser** has a 320 hp 2.0 L turbo inline-four, front-biased on-demand AWD, and SlimRider wheels.
 
 ## Garage
 
-Choose either car under **Play** to open its garage. Adjust the RGB sliders with the mouse or arrow keys and toggle the hood intake, splitter, rear wing, and turbo diesel swap. The intake adds 3% power. The splitter and wing increase grip at speed and add drag. Each car's setup is saved when you leave the garage.
+Choose a car under **Play** to open its garage. The RGB sliders adjust the body paint and brake calipers together. The garage shows engine specs and live horsepower and torque curves, and the hood intake shows how much horsepower it adds. The splitter and upgraded rear wing increase grip at speed and add drag. The stock wing is fitted whenever the upgrade is off.
+
+All three cars offer an Orange Autos turbo diesel swap. Slim Cruiser can also take a 431 hp Joeltech 3.0 L turbo inline-five. Each car's setup is saved when you leave the garage.
 
 Drag the preview or use the look controls to orbit the car. The default look controls are the right stick or **I**, **J**, **K**, and **L**.
 
-![Dark-blue Gale in the garage with the splitter and rear wing on and the hood intake off](screenshots/ui/garage.png)
+![Slim Cruiser in the garage with matching teal calipers, a Joeltech inline-five, and power and torque curves](screenshots/ui/garage.png)
 
 Hold the service brake and throttle to rev while parked. In Derelict Camp, aim a nearby exhaust outlet at the grass to see it bend. Gasoline cars spit flames on high-RPM shifts under throttle. Floor the diesel from low boost to roll coal, and watch the boost gauge as the turbo spools.
 
 ## Derelict Camp trees
 
-Select **Play → Derelict Camp** for the endless mountain road. It starts at night. **N** toggles daylight on the default keyboard layout.
+Select **Play â†’ Derelict Camp** for the endless mountain road. It starts at night. **N** toggles daylight on the default keyboard layout.
+
+![Dark-red SlimRider drifting on the Derelict Camp road with the splitter equipped](screenshots/slimrider-derelict-camp.png)
 Wind-swept grass is sparse in the distance and fills in near the car. It recovers after the tires flatten it. On Windows, Automatic chooses a preset from CPU threads, system RAM, and graphics memory. WebGL defaults to Low.
 
-Choose a graphics preset, scenery LOD, render scale, bloom, or track reflections under **Settings → Graphics**. Track reflections use nearby visible scenery and fall back to the sky and track colors. Headlights turn on at night, and rear lights cast a red glow when the car brakes or drives at night. With High scenery LOD, the landscape extends to 1.59 km and scattered grass to 315 m. The High graphics preset uses two 4096×4096 shadow maps for near and distant shadows.
+Choose a graphics preset, scenery LOD, render scale, bloom, or track reflections under **Settings â†’ Graphics**. Track reflections use nearby visible scenery and fall back to the sky and track colors. Headlights turn on at night, and rear lights cast a red glow when the car brakes or drives at night. With High scenery LOD, the landscape extends to 1.59 km and scattered grass to 315 m. The High graphics preset uses two 4096Ã—4096 shadow maps for near and distant shadows.
 
 ![Graphics settings showing the preset, scenery LOD, render scale, bloom, and track reflections](screenshots/ui/settings.png)
 

@@ -10,7 +10,7 @@ std::string_view courseName(Course course);
 
 class Menu {
 public:
-    Menu(CarModel initialModel, bool hasGale, const std::filesystem::path& assets);
+    Menu(CarModel initialModel, const std::filesystem::path& assets);
     void update(Controls& controls, glm::vec2 cursor, float dt);
     void draw(UiDraw& ui, const Controls& controls) const;
     SceneView scene(const UiDraw& ui, int width, int height) const;
@@ -42,17 +42,19 @@ private:
     Screen screen_ = Screen::Splash, pending_ = Screen::Splash, settingsReturn_ = Screen::Main;
     CarModel selectedCar_;
     Course course_ = Course::TestGrid;
-    bool hasGale_, controllerBindings_ = true, startingRace_ = false;
+    std::vector<CarModel> cars_;
+    bool controllerBindings_ = true, startingRace_ = false;
     int focus_ = 0, capture_ = -1;
     float time_ = 0.0f, entered_ = 0.0f, rippleAt_ = -10.0f, cancelHeld_ = 0.0f;
     glm::vec2 rippleOrigin_{0.0f};
-    std::array<CarSetup, 2> setups_{};
+    std::array<CarSetup, carModelCount> setups_{};
     SettingsTab settingsTab_ = SettingsTab::Controls;
     GraphicsSettings graphics_;
     std::vector<std::vector<std::string>> credits_;
     int creditPage_ = 0;
     glm::ivec3 stockPaint_{128};
-    std::array<bool, 4> garageParts_{};
+    std::array<bool, 3> garageParts_{};
+    bool dieselAvailable_ = false;
     ChaseCamera garageCamera_{2.34f, -0.065f};
     glm::vec2 orbitCursor_{0.0f};
     bool orbitDragging_ = false;

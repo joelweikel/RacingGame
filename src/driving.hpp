@@ -46,6 +46,7 @@ struct CarState {
     float rpm = idleRpm;
     float shiftTime = 0.0f;
     CarSetup setup;
+    float rearDriveFraction = 0.0f; // On-demand clutch engagement.
     float engineLoad = 0.0f;
     float turboSpeed = 0.0f;
     float boost = 0.0f; // Gauge pressure in bar.

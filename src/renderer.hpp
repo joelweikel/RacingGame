@@ -26,6 +26,7 @@ struct SceneView {
     Course course = Course::TestGrid;
     bool menu = false;
     bool showCar = true;
+    bool garage = false;
     bool titleDrift = false;
     float time = 0.0f;
     float menuColor = 1.0f;

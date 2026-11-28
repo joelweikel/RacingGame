@@ -25,6 +25,14 @@ constexpr std::array<Firing, 8> gale{{
     {360, 19, 1.01f}, {450, 24, 0.98f}, {540, 22, 0.99f}, {630, 19, 1.04f},
 }};
 
+constexpr std::array<Firing, 4> inlineFour{{
+    {0, 15, 1.01f}, {180, 18, 0.97f}, {360, 16, 1.00f}, {540, 21, 0.98f},
+}};
+
+constexpr std::array<Firing, 5> inlineFive{{
+    {0, 16, 1.06f}, {144, 35, 0.92f}, {288, 24, 1.01f}, {432, 31, 0.94f}, {576, 20, 1.02f},
+}};
+
 float pressure(float time, float rise)
 {
     if (time < 0.0f) return 0.0f;
@@ -78,10 +86,11 @@ EngineSound::EngineSound()
     }
 }
 
-void EngineSound::select(CarModel model)
+void EngineSound::select(CarModel model, EngineChoice choice)
 {
-    if (model == model_) return;
+    if (model == model_ && choice == choice_) return;
     model_ = model;
+    choice_ = choice;
     crank_ = 0.0f;
     nextCylinder_ = 0;
     exhaust_ = {};
@@ -105,9 +114,13 @@ void EngineSound::exhaustPulse(std::size_t bank, unsigned delay, float strength,
 EngineSound::Stereo EngineSound::sample(float rpm, float load, float cut, float noise)
 {
     const bool flatPlane = model_ == CarModel::Gale;
-    const auto* events = flatPlane ? gale.data() : slimRider.data();
-    const auto count = flatPlane ? gale.size() : slimRider.size();
-    const float idle = std::clamp((1850.0f - rpm) / 1000.0f, 0.0f, 1.0f) * (flatPlane ? 0.23f : 1.0f);
+    const bool compact = model_ == CarModel::SlimCruiser;
+    const bool five = compact && choice_ == EngineChoice::Joeltech;
+    const auto* events = compact ? (five ? inlineFive.data() : inlineFour.data()) :
+                                   flatPlane ? gale.data() : slimRider.data();
+    const auto count = compact ? (five ? inlineFive.size() : inlineFour.size()) :
+                                 flatPlane ? gale.size() : slimRider.size();
+    const float idle = std::clamp((1850.0f - rpm) / 1000.0f, 0.0f, 1.0f) * (flatPlane || compact ? 0.23f : 1.0f);
     idleDrift_ += (noise - idleDrift_) * 0.0013f;
     const float degrees = rpm * (6.0f / gameAudioRate) * (1.0f + 0.36f * idle * idleDrift_);
     if (crank_ >= 720.0f) {
