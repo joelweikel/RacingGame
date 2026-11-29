@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -15,8 +16,57 @@ constexpr glm::vec4 red{1.0f, 0.18f, 0.24f, 1.0f};
 constexpr glm::vec4 dimRed{0.35f, 0.055f, 0.075f, 1.0f};
 constexpr glm::vec4 pale{0.88f, 0.94f, 0.97f, 1.0f};
 constexpr glm::vec4 navy{0.035f, 0.12f, 0.29f, 1.0f};
+constexpr glm::vec4 electricBlue{0.06f, 0.39f, 1.0f, 1.0f};
+constexpr glm::vec4 violet{0.60f, 0.30f, 1.0f, 1.0f};
+constexpr glm::vec4 crimson{0.82f, 0.04f, 0.19f, 1.0f};
+constexpr glm::vec4 coral{1.0f, 0.36f, 0.32f, 1.0f};
+constexpr glm::vec4 gaugeTrack{0.16f, 0.20f, 0.28f, 1.0f};
 constexpr auto display = UiFont::Display;
 constexpr float pi = 3.1415926536f;
+
+glm::vec2 dialPoint(float angle)
+{
+    return {std::cos(angle), std::sin(angle)};
+}
+
+template <typename Position>
+void gaugeParticles(UiDraw& ui, float fill, float time, float thickness, Position position)
+{
+    constexpr int count = 67;
+    for (int i = 0; i < count; ++i) {
+        const float seed = glm::fract(std::sin((i + 1.0f) * 12.9898f) * 43758.5453f);
+        const float progress = glm::fract(i / static_cast<float>(count) + time * (0.023f + 0.12f * seed));
+        if (progress > fill) continue;
+        const float edgeFade = glm::smoothstep(0.0f, 0.025f, std::min(progress, fill - progress));
+        const float shimmer = 0.5f + 0.5f * std::sin(time * (2.8f + 2.0f * seed) + i * 2.4f);
+        const auto p = position(progress, (seed - 0.5f) * thickness * 0.69f);
+        const float radius = std::min(1.7f, thickness * 0.18f) * (0.40f + 0.60f * seed);
+        const glm::vec2 x(radius, 0), y(0, radius);
+        const float alpha = edgeFade * (0.18f + 0.75f * shimmer);
+        if (seed > 0.72f) {
+            ui.poly({p - x * 2.0f, p - y * 2.0f, p + x * 2.0f, p + y * 2.0f}, glm::vec4(pale.r, pale.g, pale.b, alpha * 0.20f));
+        }
+        ui.poly({p - x, p - y, p + x, p + y}, glm::vec4(1.0f, 1.0f, 1.0f, alpha));
+    }
+}
+
+void gaugeArc(UiDraw& ui, glm::vec2 center, float radius, float thickness, float fill,
+              glm::vec4 from, glm::vec4 to, float time)
+{
+    const auto point = [&](float progress, float offset) {
+        return center + dialPoint(pi * (1.0f + progress)) * (radius + offset);
+    };
+    ui.arc(center, glm::vec2(radius), pi, 2.0f * pi, thickness, gaugeTrack);
+    ui.circle(point(0.0f, 0.0f), thickness * 0.5f, gaugeTrack);
+    ui.circle(point(1.0f, 0.0f), thickness * 0.5f, gaugeTrack);
+    if (fill <= 0.0f) return;
+    const auto tip = glm::mix(from, to, fill);
+    ui.arcGradient(center, glm::vec2(radius), pi, pi * (1.0f + fill), thickness, from, tip);
+    ui.circle(point(0.0f, 0.0f), thickness * 0.5f, from);
+    ui.circle(point(fill, 0.0f), thickness * 0.5f, tip);
+    gaugeParticles(ui, fill, time, thickness, point);
+    ui.circle(point(fill, 0.0f), thickness * 0.30f, glm::mix(tip, white, 0.70f));
+}
 
 void frame(UiDraw& ui, UiBox b, float radius, bool light)
 {
@@ -44,7 +94,7 @@ void indicators(UiDraw& ui, UiBox view, std::string_view course, std::string_vie
     }
 }
 
-void galeHud(UiDraw& ui, glm::vec2 corner, const CarState& car, const EngineSpec& spec, std::string_view speed)
+void galeHud(UiDraw& ui, glm::vec2 corner, const CarState& car, const EngineSpec& spec, std::string_view speed, float time)
 {
     constexpr glm::vec2 size{338, 145};
     const auto p = corner - size;
@@ -62,12 +112,19 @@ void galeHud(UiDraw& ui, glm::vec2 corner, const CarState& car, const EngineSpec
         ui.text("BRAKE", p + glm::vec2(221, 66), 14, ink);
     }
 
-    constexpr int segments = 23;
     const float revs = std::clamp(car.rpm / spec.torqueCurve.back().rpm, 0.0f, 1.0f);
-    for (int i = 0; i < segments; ++i) {
-        const auto fill = glm::mix(glm::vec4(0.76f, 0.81f, 0.85f, 1), uiAccentBlue,
-                                   std::clamp(revs * segments - i, 0.0f, 1.0f));
-        ui.rounded({p.x + 18 + i * 13.25f, p.y + 94, 10.5f, 7}, 2, fill);
+    const UiBox track{p.x + 18, p.y + 92, 302, 12};
+    ui.rounded(track, track.h * 0.5f, {0.76f, 0.81f, 0.85f, 1.0f});
+    if (revs > 0.0f) {
+        const auto tip = glm::mix(electricBlue, violet, revs);
+        ui.roundedGradient({track.x, track.y, track.w * revs, track.h}, track.h * 0.5f, electricBlue, tip, true);
+        const auto point = [&](float progress, float offset) {
+            return glm::vec2(track.x + track.w * progress, track.y + track.h * 0.5f + offset);
+        };
+        gaugeParticles(ui, revs, time, track.h, point);
+        if (track.w * revs >= track.h) {
+            ui.circle(point(revs - track.h * 0.5f / track.w, 0.0f), track.h * 0.30f, glm::mix(tip, white, 0.78f));
+        }
     }
     const int rpm = static_cast<int>(car.rpm / 50.0f) * 50;
     ui.text(std::to_string(rpm) + " RPM", p + glm::vec2(18, 113), 18, ink);
@@ -76,9 +133,96 @@ void galeHud(UiDraw& ui, glm::vec2 corner, const CarState& car, const EngineSpec
     }
 }
 
-glm::vec2 dialPoint(float angle)
+constexpr glm::vec2 maelstromDialCenter{239, 120};
+
+void maelstromPanel(UiDraw& ui, glm::vec2 p)
 {
-    return {std::cos(angle), std::sin(angle)};
+    static const auto outline = [] {
+        std::vector<glm::vec2> points;
+        const auto arc = [&](glm::vec2 center, float radius, float from, float to, int steps) {
+            for (int i = 0; i <= steps; ++i) {
+                points.push_back(center + radius * dialPoint(glm::mix(from, to, static_cast<float>(i) / steps)));
+            }
+        };
+        arc(maelstromDialCenter, 115, pi + 0.32f, 2.0f * pi, 56);
+        arc({334, 176}, 20, 0, pi * 0.5f, 12);
+        arc({24, 176}, 20, pi * 0.5f, pi, 12);
+        arc({22, 128}, 18, pi, pi * 1.5f, 12);
+        const glm::vec2 shoulder{96, 110}, control{122, 110};
+        for (int i = 0; i < 12; ++i) {
+            const float t = i / 12.0f;
+            points.push_back(glm::mix(glm::mix(shoulder, control, t), glm::mix(control, points.front(), t), t));
+        }
+        return points;
+    }();
+    static const auto innerOutline = [] {
+        std::vector<glm::vec2> points;
+        points.reserve(outline.size());
+        const auto inward = [](glm::vec2 edge) { return glm::normalize(glm::vec2(-edge.y, edge.x)); };
+        for (std::size_t i = 0; i < outline.size(); ++i) {
+            const auto& point = outline[i];
+            const auto n0 = inward(point - outline[(i + outline.size() - 1) % outline.size()]);
+            const auto n1 = inward(outline[(i + 1) % outline.size()] - point);
+            const auto bisector = glm::normalize(n0 + n1);
+            points.push_back(point + bisector * (2.2f / glm::dot(bisector, n1)));
+        }
+        return points;
+    }();
+    constexpr glm::vec2 inside{224, 148};
+    const auto fill = [&](const auto& contour, glm::vec2 offset, glm::vec4 color) {
+        const glm::vec2 origin = p + offset;
+        auto previous = contour.back();
+        for (const auto& point : contour) {
+            ui.poly({origin + inside, origin + previous, origin + point}, color);
+            previous = point;
+        }
+    };
+    fill(outline, {0, 4}, {0.02f, 0.025f, 0.043f, 0.35f});
+    fill(outline, {0, 0}, white);
+    fill(innerOutline, {0, 0}, {0.055f, 0.073f, 0.112f, 1.0f});
+}
+
+void maelstromHud(UiDraw& ui, glm::vec2 corner, const CarState& car, const EngineSpec& spec,
+                  std::string_view speed, bool turbine, float time)
+{
+    const auto p = corner - glm::vec2(354, 196);
+    maelstromPanel(ui, p);
+    const float rpm = turbine ? glm::mix(maelstromIdleRpm, maelstromMaxRpm, car.turbineSpool) : car.rpm;
+    const float revs = std::clamp(rpm / spec.torqueCurve.back().rpm, 0.0f, 1.0f);
+    const float hp = turbine ? car.electricHorsepower : 0.0f;
+    const float assist = std::clamp(hp / (2.0f * maelstromMotorHp), 0.0f, 1.0f);
+    const auto center = p + maelstromDialCenter;
+    gaugeArc(ui, center, 101, 6, assist, electricBlue, violet, time);
+    gaugeArc(ui, center, 85, 13, revs, crimson, coral, time);
+
+    const auto label = [&](std::string_view value, float x, float y, float size, glm::vec4 color, UiFont font = UiFont::Label) {
+        ui.text(value, p + glm::vec2(x - ui.measure(value, size, font) * 0.5f, y), size, color, font);
+    };
+    const auto rpmLabel = std::to_string(std::lround(rpm / 50.0f) * 50);
+    const auto powerLabel = std::to_string(std::lround(100.0f * assist)) + "%";
+    label(turbine ? "GAS RPM" : "ENGINE RPM", 201, 75, 13, coral);
+    label("ELEC POWER", 276, 75, 13, hp > 0.0f ? glm::vec4(0.50f, 0.69f, 1.0f, 1.0f) : muted);
+    label(rpmLabel, 201, 90, 26, white, display);
+    label(turbine ? std::string_view(powerLabel) : "OFF", 276, 90, 26, white, display);
+    ui.line(p + glm::vec2(239, 77), p + glm::vec2(239, 111), 1, gaugeTrack);
+    ui.line(p + glm::vec2(164, 126), p + glm::vec2(314, 126), 1, gaugeTrack);
+    label(speed, 239, 129, 49, white, UiFont::SpectralSpeed);
+    label("MPH", 239, 175, 14, muted);
+
+    const std::string gear = car.gear < 0 ? "R" : turbine ? "D" : std::to_string(car.gear);
+    ui.text("GEAR", p + glm::vec2(21, 117), 13, muted);
+    ui.text(gear, p + glm::vec2(19, 130), 40, white, display);
+    ui.text(turbine ? "HYBRID" : car.automatic ? "AUTO" : "MANUAL", p + glm::vec2(58, 126), 14, white);
+    ui.circle(p + glm::vec2(61, 153), 2.6f, car.brakeLights ? red : muted * 0.5f);
+    ui.text("BRAKE", p + glm::vec2(68, 146), 12, car.brakeLights ? coral : muted);
+    ui.line(p + glm::vec2(127, 116), p + glm::vec2(127, 178), 1, gaugeTrack);
+    if (car.launchStaged) {
+        ui.text("LAUNCH STAGED", p + glm::vec2(21, 171), 13, pale);
+    } else if (car.clutchDisengaged) {
+        ui.text("CLUTCH OPEN", p + glm::vec2(21, 171), 13, pale);
+    } else if (!turbine && car.rpm >= spec.upshiftRpm && car.gear > 0 && car.gear < highestGear) {
+        ui.text("SHIFT", p + glm::vec2(21, 171), 13, coral);
+    }
 }
 
 void tachometer(UiDraw& ui, glm::vec2 center, const CarState& car, const EngineSpec& spec, bool active)
@@ -162,7 +306,7 @@ void slimHud(UiDraw& ui, glm::vec2 corner, const CarState& car, const EngineSpec
 } // namespace
 
 void drawHud(UiDraw& ui, const CarState& car, CarModel model, std::string_view course,
-             std::string_view pauseKey, bool active)
+             std::string_view pauseKey, bool active, float time)
 {
     const auto& spec = engineSpec(model, car.setup.engine);
     const auto view = ui.viewportBounds();
@@ -170,8 +314,11 @@ void drawHud(UiDraw& ui, const CarState& car, CarModel model, std::string_view c
     const auto mph = std::min(999L, std::lround(glm::length(car.velocity) * metersPerSecondToMph));
     const auto speed = std::to_string(mph);
     const bool gale = model == CarModel::Gale;
-    indicators(ui, view, course, carSpec(model).name, pauseKey, active, gale);
-    if (gale) galeHud(ui, corner, car, spec, speed);
+    const bool maelstrom = model == CarModel::Maelstrom;
+    const bool turbine = isTurbine(model, car.setup.engine);
+    indicators(ui, view, course, carSpec(model).name, pauseKey, active, gale || maelstrom);
+    if (maelstrom) maelstromHud(ui, corner, car, spec, speed, turbine, time);
+    else if (gale) galeHud(ui, corner, car, spec, speed, time);
     else slimHud(ui, corner, car, spec, speed, active);
     if (spec.boostBar > 0.0f) {
         const glm::vec2 position = corner - glm::vec2(gale ? 175.0f : 166.0f, gale ? 163.0f : 178.0f);
@@ -179,5 +326,10 @@ void drawHud(UiDraw& ui, const CarState& car, CarModel model, std::string_view c
         ui.rounded({position.x - 8, position.y - 4, 172, 26}, 6, {0.02f, 0.025f, 0.035f, 0.88f});
         ui.text("BOOST  " + std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " BAR",
                 position, 17, white);
+    }
+    if (car.clutchDisengaged && !maelstrom) {
+        const glm::vec2 position = corner - glm::vec2(gale ? 164.0f : 162.0f, spec.boostBar > 0.0f ? 210.0f : 178.0f);
+        ui.rounded({position.x - 8, position.y - 4, 170, 28}, 6, ink);
+        ui.text(car.launchStaged ? "LAUNCH STAGED" : "CLUTCH DISENGAGED", position, 17, white);
     }
 }

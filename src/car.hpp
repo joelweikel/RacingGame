@@ -17,7 +17,7 @@ struct Vertex {
 
 enum class LightControl { Always, Headlamp, Night, Brake };
 enum class CarPart { Always, HoodIntake, Wing, StockWing, Splitter, Gasoline, Diesel };
-enum class EngineChoice { Stock, Diesel, Joeltech };
+enum class EngineChoice { Stock, Diesel, Joeltech, MorrisMinor };
 
 struct CarSetup {
     glm::ivec3 paint{-1}; // -1 uses the authored color. Custom channels use sRGB bytes.
@@ -59,8 +59,18 @@ struct MeshPart {
     float alphaCutoff = -1.0f;
 };
 
-enum class CarModel { SlimRider, Gale, SlimCruiser };
-inline constexpr std::size_t carModelCount = 3;
+enum class CarModel { SlimRider, Gale, SlimCruiser, Maelstrom };
+inline constexpr std::size_t carModelCount = 4;
+inline constexpr float wattsPerHorsepower = 745.7f;
+inline constexpr float maelstromTurbineHp = 2009.0f;
+inline constexpr float maelstromMotorHp = 200.0f;
+inline constexpr float maelstromIdleRpm = 11000.0f;
+inline constexpr float maelstromMaxRpm = 50000.0f;
+
+constexpr bool isTurbine(CarModel model, EngineChoice engine)
+{
+    return model == CarModel::Maelstrom && engine == EngineChoice::Stock;
+}
 
 struct TorquePoint {
     float rpm;
@@ -77,7 +87,9 @@ struct CarSpec {
     float centerOfGravityHeight;
     float frontWeightFraction;
     float rearDriveFraction;
+    float frontLateralGrip;
     bool onDemandAwd = false;
+    float springScale = 1.0f;
 };
 
 struct EngineSpec {
@@ -114,7 +126,8 @@ struct CarAsset {
 
 const CarSpec& carSpec(CarModel model);
 const EngineSpec& engineSpec(CarModel model, EngineChoice choice = EngineChoice::Stock);
-int engineChoiceCount(CarModel model);
+std::vector<EngineChoice> engineChoices(CarModel model);
+float intakeMultiplier(CarModel model, const CarSetup& setup);
 float engineTorque(const EngineSpec& engine, float rpm);
 float engineHorsepower(float rpm, float torque);
 float peakHorsepower(const EngineSpec& engine);

@@ -96,6 +96,31 @@ struct CameraInput {
     }
 };
 
+void smokeTestRoadGrip(const CarAsset& asset)
+{
+    const float targetG = asset.model == CarModel::Gale ? 1.10f
+                        : asset.model == CarModel::SlimCruiser ? 0.99f : 1.05f;
+    for (const float speed : {16.7f, 25.0f, 33.3f}) {
+        CarState car;
+        car.velocity.x = speed;
+        for (auto& wheel : car.wheels) wheel.angularSpeed = speed / asset.wheelRadius;
+        for (int step = 0; step < 480; ++step) {
+            const glm::vec3 before = car.velocity;
+            drive(car, asset, {0.0f, 1.0f}, fixedStep);
+            const glm::vec3 sideways = glm::normalize(glm::cross(before, glm::vec3(0, 1, 0)));
+            const float lateralG = -glm::dot(car.velocity - before, sideways) / (9.81f * fixedStep);
+            // Hold test speed by scaling along the car's travel direction after measuring lateral force.
+            car.velocity *= speed / glm::length(car.velocity);
+            if (step == 29 && !(lateralG >= 0.5f * targetG)) {
+                throw std::runtime_error("Road tires built cornering force too slowly at " + std::to_string(speed) + " m/s");
+            }
+            if (step >= 360 && !(std::abs(lateralG - targetG) <= 0.05f)) {
+                throw std::runtime_error("Sustained cornering grip out of range at " + std::to_string(speed) + " m/s");
+            }
+        }
+    }
+}
+
 void smokeTestHandling(const CarAsset& asset)
 {
     CarState launch;
@@ -609,6 +634,142 @@ void smokeTestGale(const CarAsset& asset, Renderer& renderer, TireEffects& effec
               << asset.wheel.size() << " wheel primitives. AWD and automatic upshift verified.\n";
 }
 
+void smokeTestLaunchControls(const CarAsset& asset)
+{
+    CarState car;
+    const DriveInput staging{1.0f, 0.0f, false, false, false, true};
+    for (int i = 0; i < 480; ++i) drive(car, asset, staging, fixedStep);
+    if (!car.launchStaged || !car.clutchDisengaged || !car.brakeLights || car.rpm < 3000.0f ||
+        glm::length(car.position) > 0.10f) {
+        throw std::runtime_error("Launch control failed to hold the car and build revs");
+    }
+    for (int i = 0; i < 60; ++i) drive(car, asset, {1.0f}, fixedStep);
+    if (car.launchStaged || car.clutchDisengaged || car.velocity.x < 1.0f) {
+        throw std::runtime_error("Releasing the reverse pedal failed to launch");
+    }
+    const DriveInput clutch{1.0f, 0.0f, false, false, true};
+    for (int i = 0; i < 60; ++i) drive(car, asset, clutch, fixedStep);
+    if (!car.clutchDisengaged || car.rpm < 3000.0f) {
+        throw std::runtime_error("Disengaging the clutch failed to free-rev while moving");
+    }
+}
+
+void smokeTestMaelstrom(const CarAsset& asset, Renderer& renderer, TireEffects& effects)
+{
+    if (asset.gasolineExhaust.empty() || asset.gasolineExhaust.front().direction.y < 0.25f ||
+        asset.wheel.size() < 6 || std::lround(peakHorsepower(engineSpec(asset.model))) != 2009 ||
+        std::lround(peakHorsepower(engineSpec(asset.model, EngineChoice::MorrisMinor))) != 67) {
+        throw std::runtime_error("Maelstrom export or rated power is incorrect");
+    }
+    const float weight = carSpec(asset.model).mass * 9.81f;
+    const auto wheelLoad = [](const CarState& car) {
+        float load = 0.0f;
+        for (const auto& wheel : car.wheels) load += wheel.load;
+        return load;
+    };
+    CarState idle;
+    drive(idle, asset, {}, fixedStep);
+    CarState open;
+    const DriveInput clutch{1.0f, 0.0f, false, false, true};
+    for (int i = 0; i < 120; ++i) drive(open, asset, clutch, fixedStep);
+    if (open.turbineSpool < 0.40f || open.turbineSpool > 0.52f) {
+        throw std::runtime_error("Maelstrom did not spool up progressively");
+    }
+    for (int i = 120; i < 960; ++i) drive(open, asset, clutch, fixedStep);
+    if (open.turbineCoupling > 0.01f || open.electricHorsepower != 0.0f || open.turbineSpool < 0.99f ||
+        open.velocity.x < 2.0f || open.velocity.x > 8.5f || wheelLoad(open) < 1.5f * weight) {
+        throw std::runtime_error("Free-spooling turbine failed to produce downforce and residual thrust");
+    }
+    CarState coasting = open;
+    for (int i = 0; i < 120; ++i) drive(coasting, asset, {}, fixedStep);
+    if (coasting.turbineSpool < 0.69f || coasting.turbineSpool > 0.82f) {
+        throw std::runtime_error("Maelstrom did not retain turbine speed on lift");
+    }
+    CarState braking = open;
+    braking.velocity.x = 24.0f;
+    for (auto& wheel : braking.wheels) wheel.angularSpeed = braking.velocity.x / asset.wheelRadius;
+    for (int i = 0; i < 90; ++i) drive(braking, asset, {1.0f, 0.0f, true, false, true}, fixedStep);
+    if (braking.velocity.x >= 20.0f || braking.turbineSpool < 0.99f || wheelLoad(braking) < 1.5f * weight) {
+        throw std::runtime_error("Maelstrom failed to maintain jet downforce under braking");
+    }
+    CarState engaged = open;
+    drive(engaged, asset, {1.0f}, fixedStep);
+    if (engaged.turbineCoupling <= open.turbineCoupling || engaged.turbineCoupling > 0.20f) {
+        throw std::runtime_error("Power turbine engagement changed exhaust length abruptly");
+    }
+    const float launchPower = engaged.electricHorsepower;
+    for (int i = 1; i < 90; ++i) drive(engaged, asset, {1.0f}, fixedStep);
+    if (engaged.turbineCoupling < 0.99f || engaged.velocity.x < open.velocity.x + 7.0f ||
+        engaged.wheels[0].angularSpeed * asset.wheelRadius <= engaged.velocity.x ||
+        engaged.wheels[2].angularSpeed * asset.wheelRadius <= engaged.velocity.x) {
+        throw std::runtime_error("Engaged Maelstrom failed to drive both axles");
+    }
+    if (engaged.electricHorsepower <= launchPower || engaged.electricHorsepower >= 2.0f * maelstromMotorHp) {
+        throw std::runtime_error("Electric power did not rise with wheel speed");
+    }
+    CarState highSpeed = engaged;
+    for (int i = 0; i < 720; ++i) drive(highSpeed, asset, {1.0f}, fixedStep);
+    if (std::abs(highSpeed.electricHorsepower - 2.0f * maelstromMotorHp) > 0.1f) {
+        throw std::runtime_error("Electric power did not level off at the motors' rated output");
+    }
+
+    CarState launch;
+    const DriveInput staged{1.0f, 0.0f, false, false, false, true};
+    for (int i = 0; i < 960; ++i) drive(launch, asset, staged, fixedStep);
+    for (int i = 0; i < 120; ++i) effects.update(asset, launch, fixedStep);
+    if (effects.smokeCount() == 0) throw std::runtime_error("Full turbine spool produced no exhaust vapor");
+    effects.clear();
+    CarState normalLaunch = launch;
+    normalLaunch.clutchDisengaged = false;
+    for (int i = 0; i < 18; ++i) {
+        drive(launch, asset, {1.0f}, fixedStep);
+        drive(normalLaunch, asset, {1.0f}, fixedStep);
+    }
+    if (launch.turbineEngagements != 1 || launch.velocity.x < normalLaunch.velocity.x + 0.15f) {
+        throw std::runtime_error("High-spool launch did not engage with a torque surge");
+    }
+
+    // Freeze the chassis and compare the exhaust at idle, at full spool, and with the engine swap.
+    CarState preview;
+    ChaseCamera camera;
+    camera.yaw = 0.65f;
+    constexpr int width = 480, height = 270;
+    const auto frame = [&](const CarState& state) {
+        std::vector<unsigned char> rgba(width * height * 4);
+        renderer.render(asset, state, camera, effects, width, height, true);
+        glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+        return rgba;
+    };
+    preview.turbineSpool = 1.0f;
+    preview.turbineCoupling = 0.0f;
+    const auto longPlume = frame(preview);
+    preview.turbineCoupling = 1.0f;
+    const auto shortPlume = frame(preview);
+    preview.turbineSpool = 0.0f;
+    const auto idlePlume = frame(preview);
+    CarState swapped;
+    swapped.setup.engine = EngineChoice::MorrisMinor;
+    const auto noPlume = frame(swapped);
+    const auto changedPixels = [&](const auto& pixels) {
+        int changed = 0;
+        for (std::size_t i = 0; i < pixels.size(); i += 4) {
+            const int difference = std::abs(pixels[i] - noPlume[i]) +
+                                   std::abs(pixels[i + 1] - noPlume[i + 1]) +
+                                   std::abs(pixels[i + 2] - noPlume[i + 2]);
+            if (difference > 20) ++changed;
+        }
+        return changed;
+    };
+    const int longPixels = changedPixels(longPlume), shortPixels = changedPixels(shortPlume);
+    if (changedPixels(idlePlume) == 0 || shortPixels <= 10 || longPixels < shortPixels * 2) {
+        throw std::runtime_error("Maelstrom exhaust plume did not render at all spool levels");
+    }
+    for (int i = 0; i < 480; ++i) drive(swapped, asset, {1.0f}, fixedStep);
+    if (swapped.turbineSpool != 0.0f || swapped.velocity.x < 4.0f || swapped.velocity.x > engaged.velocity.x + 4.0f) {
+        throw std::runtime_error("Morris Minor swap failed to drive as a piston engine");
+    }
+}
+
 void smokeTestCamp(const CarAsset& asset, Renderer& renderer, TireEffects& effects, GLFWwindow* window)
 {
     CampWorld camp;
@@ -837,11 +998,12 @@ public:
         const DriveInput input = driving ? controls.drive() : DriveInput{};
         if (driving) {
             if (controls.justPressed(Action::Reset)) reset();
-            if (controls.justPressed(Action::Automatic)) car.automatic = !car.automatic;
+            const bool turbine = isTurbine(model, car.setup.engine);
+            if (!turbine && controls.justPressed(Action::Automatic)) car.automatic = !car.automatic;
             if (controls.justPressed(Action::Night)) night = !night;
             const int shift = static_cast<int>(controls.justPressed(Action::GearUp)) -
                               static_cast<int>(controls.justPressed(Action::GearDown));
-            if (shift != 0) shiftGear(car, shift);
+            if (!turbine && shift != 0) shiftGear(car, shift);
             const auto look = controls.look();
             cameraInput.update(window.get(), camera, dt, look);
             accumulator += dt;
@@ -873,7 +1035,7 @@ public:
         }
         if (!view.menu) {
             const auto pauseBinding = controls.binding(static_cast<int>(Action::Pause), controls.usingGamepad());
-            drawHud(ui, car, menu.playerCar(), courseName(menu.course()), pauseBinding, driving);
+            drawHud(ui, car, menu.playerCar(), courseName(menu.course()), pauseBinding, driving, view.time);
         }
         menu.draw(ui, controls);
         ui.finish();
@@ -975,6 +1137,12 @@ void run(const std::filesystem::path& assets, CarModel model, bool smoke, bool c
             smokeTestCamp(asset, renderer, effects, window.get());
             return;
         }
+        smokeTestLaunchControls(asset);
+        if (model == CarModel::Maelstrom) {
+            smokeTestMaelstrom(asset, renderer, effects);
+            return;
+        }
+        smokeTestRoadGrip(asset);
         smokeTestGarage(asset, effects);
         if (model == CarModel::SlimCruiser) {
             smokeTestCruiser(asset, renderer, effects, window.get());
@@ -1042,6 +1210,8 @@ int main(int argc, char** argv)
                 model = CarModel::Gale;
             } else if (argument == "--slim-cruiser") {
                 model = CarModel::SlimCruiser;
+            } else if (argument == "--maelstrom") {
+                model = CarModel::Maelstrom;
             }
         }
 #ifdef __EMSCRIPTEN__

@@ -114,7 +114,7 @@ void EngineSound::exhaustPulse(std::size_t bank, unsigned delay, float strength,
 EngineSound::Stereo EngineSound::sample(float rpm, float load, float cut, float noise)
 {
     const bool flatPlane = model_ == CarModel::Gale;
-    const bool compact = model_ == CarModel::SlimCruiser;
+    const bool compact = model_ == CarModel::SlimCruiser || choice_ == EngineChoice::MorrisMinor;
     const bool five = compact && choice_ == EngineChoice::Joeltech;
     const auto* events = compact ? (five ? inlineFive.data() : inlineFour.data()) :
                                    flatPlane ? gale.data() : slimRider.data();

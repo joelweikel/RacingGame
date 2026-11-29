@@ -58,6 +58,11 @@ void main() {
         float cloud = max(lobe(vec2(0.02, -0.08), 0.83), lobe(vec2(-0.33, 0.17), 0.52));
         cloud = max(cloud, 0.87 * lobe(vec2(0.29, 0.28), 0.57));
         cloud *= 0.91 + 0.09 * sin(shape.x * 13.0 + shape.y * 10.0) * cos(shape.y * 16.0);
+        if (particle == 6.0) {
+            vec3 tint = uNight ? vec3(0.10, 0.17, 0.29) : vec3(0.61, 0.66, 0.73);
+            pixelColor = vec4(tint, cloud * strength);
+            return;
+        }
         vec3 dark = vec3(0.37, 0.46, 0.50);
         vec3 light = vec3(0.80, 0.84, 0.88);
         if (particle == 3.0) {
@@ -84,6 +89,79 @@ void main() {
 }
 )glsl";
 
+constexpr const char* jetVertexShader = R"glsl(
+uniform mat4 uJetToClip;
+out vec3 jetEntry;
+void main() {
+    const vec2 corners[6] = vec2[6](vec2(0, 0), vec2(1, 0), vec2(1, 1),
+                                   vec2(0, 0), vec2(1, 1), vec2(0, 1));
+    int face = gl_VertexID / 6;
+    vec2 p = corners[gl_VertexID % 6];
+    vec3 box;
+    if (face == 0) box = vec3(1, p.x, p.y);
+    else if (face == 1) box = vec3(0, p.y, p.x);
+    else if (face == 2) box = vec3(p.y, 1, p.x);
+    else if (face == 3) box = vec3(p.x, 0, p.y);
+    else if (face == 4) box = vec3(p.x, p.y, 1);
+    else box = vec3(p.y, p.x, 0);
+    jetEntry = vec3(box.x, box.yz * 2.0 - 1.0);
+    gl_Position = uJetToClip * vec4(jetEntry, 1.0);
+}
+)glsl";
+
+constexpr const char* jetFragmentShader = R"glsl(
+uniform mat4 uJetToClip;
+uniform vec3 uJetEye;
+uniform vec4 uJetState; // Spool, shock-cell strength, pulse phase, brightness.
+in vec3 jetEntry;
+out vec4 pixelColor;
+
+void main() {
+    vec3 ray = normalize(jetEntry - uJetEye);
+    vec3 positive = step(vec3(0.0), ray);
+    vec3 bounds = mix(vec3(0.0, -1.0, -1.0), vec3(1.0), positive);
+    vec3 farPlane = (bounds - jetEntry) * (2.0 * positive - 1.0) / max(abs(ray), vec3(0.00001));
+    const int samples = 40;
+    float stepSize = min(farPlane.x, min(farPlane.y, farPlane.z)) / float(samples);
+    if (stepSize <= 0.0) discard;
+
+    float spool = uJetState.x;
+    float phase = uJetState.z;
+    vec3 tint = mix(vec3(2.10, 0.53, 0.12), vec3(0.13, 0.52, 2.40), smoothstep(0.05, 0.78, spool));
+    vec3 light = vec3(0.0);
+    float transmission = 1.0;
+    float front = -1.0;
+    for (int i = 0; i < samples; ++i) {
+        float distance = (float(i) + 0.5) * stepSize;
+        vec3 point = jetEntry + ray * distance;
+        float along = clamp(point.x, 0.0, 1.0);
+        float width = mix(0.58, 0.88, smoothstep(0.0, 0.22, along)) *
+                      (1.0 - 0.98 * smoothstep(0.18, 1.0, along));
+        vec2 sway = vec2(sin(along * 28.0 - phase * 2.0), cos(along * 24.0 - phase)) *
+                    (0.09 * along);
+        float radius = length(point.yz - sway) / width;
+        float density = (1.0 - smoothstep(0.2, 1.0, radius)) *
+                        (1.0 - smoothstep(0.53, 1.0, along));
+        if (density < 0.005) continue;
+        if (front < 0.0) front = distance;
+
+        float cell = abs(fract(along * 6.0) - 0.5) * 2.0;
+        float diamond = (1.0 - smoothstep(0.58, 1.0, cell + radius * 1.55)) *
+                        (1.0 - smoothstep(0.66, 0.98, along)) * uJetState.y;
+        float ripple = 0.9 + 0.1 * sin(along * 70.0 - phase * 3.0 + point.y * 15.0 + point.z * 11.0);
+        float layer = 1.0 - exp(-density * stepSize * 2.2);
+        vec3 heat = tint * (0.38 + 1.08 * spool) * ripple +
+                    vec3(0.43, 1.24, 1.6) * (4.6 * diamond + 0.38 * (1.0 - min(radius, 1.0))) * spool;
+        light += transmission * layer * heat;
+        transmission *= 1.0 - layer;
+    }
+    if (front < 0.0) discard;
+    vec4 clip = uJetToClip * vec4(jetEntry + ray * front, 1.0);
+    gl_FragDepth = clip.z / clip.w * 0.5 + 0.5;
+    pixelColor = vec4(light * uJetState.w, 0.0);
+}
+)glsl";
+
 } // namespace
 
 TireEffects::TireEffects(std::size_t markLimit, float smokeDensity)
@@ -96,6 +174,12 @@ TireEffects::TireEffects(std::size_t markLimit, float smokeDensity)
     viewProjection_ = glGetUniformLocation(program_, "uViewProjection");
     effectPass_ = glGetUniformLocation(program_, "uEffectPass");
     night_ = glGetUniformLocation(program_, "uNight");
+
+    jetProgram_ = createShaderProgram(jetVertexShader, jetFragmentShader);
+    jetToClip_ = glGetUniformLocation(jetProgram_, "uJetToClip");
+    jetEye_ = glGetUniformLocation(jetProgram_, "uJetEye");
+    jetState_ = glGetUniformLocation(jetProgram_, "uJetState");
+    glGenVertexArrays(1, &jetArray_);
 
     glGenVertexArrays(1, &vertexArray_);
     glGenBuffers(1, &buffer_);
@@ -117,6 +201,8 @@ TireEffects::~TireEffects()
     glDeleteVertexArrays(1, &vertexArray_);
     glDeleteBuffers(1, &buffer_);
     glDeleteProgram(program_);
+    glDeleteVertexArrays(1, &jetArray_);
+    glDeleteProgram(jetProgram_);
 }
 
 float TireEffects::random()
@@ -159,12 +245,15 @@ void TireEffects::update(const CarAsset& asset, const CarState& car, float dt, c
         return puff.time >= puff.lifetime;
     }), smoke_.end());
 
-    const float exhaust = car.setup.isDiesel() ? car.soot : (car.afterfire > 0.0f ? 1.0f : 0.0f);
+    const bool jet = isTurbine(asset.model, car.setup.engine);
+    const bool diesel = car.setup.isDiesel();
+    const float exhaust = jet ? glm::smoothstep(0.20f, 0.90f, car.turbineSpool) * glm::mix(1.0f, 0.55f, car.turbineCoupling)
+                              : diesel ? car.soot
+                              : (car.afterfire > 0.0f && asset.model != CarModel::Maelstrom ? 1.0f : 0.0f);
     const auto& outlets = car.setup.isDiesel() ? asset.dieselExhaust : asset.gasolineExhaust;
     if (exhaust > 0.0f && !outlets.empty()) {
-        const bool diesel = car.setup.isDiesel();
         const auto model = bodyTransform(asset, car, vehicleTransform(asset, car, camp != nullptr));
-        exhaustCredit_ += exhaust * (diesel ? 56.0f : 110.0f) * dt;
+        exhaustCredit_ += exhaust * (jet ? 23.0f : diesel ? 56.0f : 110.0f) * dt;
         while (exhaustCredit_ >= 1.0f) {
             exhaustCredit_ -= 1.0f;
             for (const auto& local : outlets) {
@@ -172,15 +261,26 @@ void TireEffects::update(const CarAsset& asset, const CarState& car, float dt, c
                 const auto outlet = transformExhaust(local, model);
                 const glm::vec3 scatter{random() - 0.5f, random() - 0.5f, random() - 0.5f};
                 Smoke puff;
-                puff.position = outlet.position + outlet.direction * 0.035f + scatter * 0.04f;
-                puff.velocity = car.velocity * (diesel ? 0.24f : 0.8f) +
-                               outlet.direction * (2.6f + random() * (diesel ? 2.2f : 4.2f)) +
-                               up * (diesel ? 0.78f : 0.15f) + scatter * (diesel ? 1.35f : 0.7f);
-                puff.lifetime = diesel ? 1.35f + random() * 1.25f : 0.065f + random() * 0.105f;
-                puff.radius = diesel ? 0.16f + random() * 0.10f : 0.055f + random() * 0.055f;
-                puff.strength = diesel ? 0.68f + exhaust * 0.28f : 0.87f;
+                if (jet) {
+                    puff.position = outlet.position + outlet.direction * (car.turbinePlumeLength() * (0.71f + random() * 0.23f)) +
+                                   scatter * 0.13f;
+                    puff.velocity = car.velocity * 0.94f + outlet.direction * (2.1f + random() * 1.9f) +
+                                   0.36f * up + scatter * 0.85f;
+                    puff.lifetime = 0.75f + random() * 0.62f;
+                    puff.radius = 0.16f + random() * 0.18f;
+                    puff.strength = 0.10f + exhaust * 0.25f;
+                    puff.kind = ParticleKind::JetVapor;
+                } else {
+                    puff.position = outlet.position + outlet.direction * 0.035f + scatter * 0.04f;
+                    puff.velocity = car.velocity * (diesel ? 0.24f : 0.8f) +
+                                   outlet.direction * (2.6f + random() * (diesel ? 2.2f : 4.2f)) +
+                                   up * (diesel ? 0.78f : 0.15f) + scatter * (diesel ? 1.35f : 0.7f);
+                    puff.lifetime = diesel ? 1.35f + random() * 1.25f : 0.065f + random() * 0.105f;
+                    puff.radius = diesel ? 0.16f + random() * 0.10f : 0.055f + random() * 0.055f;
+                    puff.strength = diesel ? 0.68f + exhaust * 0.28f : 0.87f;
+                    puff.kind = diesel ? ParticleKind::Soot : ParticleKind::Flame;
+                }
                 puff.angle = random() * 6.2831853f;
-                puff.kind = diesel ? ParticleKind::Soot : ParticleKind::Flame;
                 smoke_.push_back(puff);
             }
         }
@@ -353,7 +453,8 @@ void TireEffects::renderSmoke(const glm::mat4& viewProjection, const glm::mat4& 
     for (const Smoke* puff : sortedSmoke_) {
         const float progress = puff->time / puff->lifetime;
         const bool flame = puff->kind == ParticleKind::Flame;
-        const float radius = puff->radius + (flame ? 0.09f : 1.15f) * progress;
+        const float growth = flame ? 0.09f : puff->kind == ParticleKind::JetVapor ? 0.63f : 1.15f;
+        const float radius = puff->radius + growth * progress;
         const float fade = 1.0f - progress;
         const float opacity = puff->strength * fade * fade *
             (flame ? 1.0f : std::clamp(puff->time * 18.0f, 0.0f, 1.0f));
@@ -371,4 +472,54 @@ void TireEffects::renderSmoke(const glm::mat4& viewProjection, const glm::mat4& 
 
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
+}
+
+glm::vec4 TireEffects::renderJet(const CarAsset& asset, const CarState& car, const glm::mat4& body,
+                                const glm::mat4& viewProjection, const glm::vec3& eye, bool night)
+{
+    if (!isTurbine(asset.model, car.setup.engine) || asset.gasolineExhaust.empty()) return glm::vec4(0.0f);
+    const float spool = car.turbineSpool;
+    const float open = 1.0f - car.turbineCoupling;
+    const float diamonds = open * glm::smoothstep(0.52f, 0.86f, spool);
+    const float phase = car.turbinePulsePhase;
+    const float flicker = 1.0f + 0.025f * std::sin(phase * 2.0f) + 0.02f * std::sin(phase * 3.0f);
+    const float length = car.turbinePlumeLength() * flicker;
+    const float width = 0.12f + 0.045f * spool + 0.095f * diamonds;
+    const float flare = glm::smoothstep(0.56f, 0.96f, spool);
+    const float brightness = glm::mix(1.0f, night ? 2.4f : 1.35f, flare);
+    glm::vec4 flareSource(0.0f);
+
+    glEnable(GL_BLEND);
+    glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ZERO, GL_ONE);
+    glEnable(GL_CULL_FACE);
+    glDepthMask(GL_FALSE);
+    glUseProgram(jetProgram_);
+    glUniform4f(jetState_, spool, diamonds, phase, brightness);
+    glBindVertexArray(jetArray_);
+    for (const auto& local : asset.gasolineExhaust) {
+        const auto outlet = transformExhaust(local, body);
+        const auto basis = std::abs(outlet.direction.y) < 0.9f ? up : glm::vec3(1, 0, 0);
+        const auto side = glm::normalize(glm::cross(outlet.direction, basis));
+        const auto vertical = glm::cross(outlet.direction, side);
+        const glm::mat4 model{
+            glm::vec4(outlet.direction * length, 0.0f), glm::vec4(side * width, 0.0f),
+            glm::vec4(vertical * width, 0.0f), glm::vec4(outlet.position, 1.0f),
+        };
+        const auto toClip = viewProjection * model;
+        const auto relativeEye = eye - outlet.position;
+        glUniformMatrix4fv(jetToClip_, 1, GL_FALSE, glm::value_ptr(toClip));
+        glUniform3f(jetEye_, glm::dot(relativeEye, outlet.direction) / length,
+                    glm::dot(relativeEye, side) / width, glm::dot(relativeEye, vertical) / width);
+        glDrawArrays(GL_TRIANGLES, 0, 36);
+        const auto projected = toClip * glm::vec4(0.34f, 0.0f, 0.0f, 1.0f);
+        const float facing = glm::smoothstep(-0.4f, 0.93f, glm::dot(glm::normalize(relativeEye), outlet.direction));
+        const float intensity = (night ? 1.0f : 0.23f) * flare * glm::mix(0.5f, 1.0f, facing);
+        if (projected.w > 0.0f && intensity > flareSource.w) {
+            flareSource = glm::vec4(glm::vec3(projected) * (0.5f / projected.w) + 0.5f, intensity);
+        }
+    }
+    glDepthMask(GL_TRUE);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_BLEND);
+    return flareSource;
 }

@@ -930,9 +930,12 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
     const CampWorld* camp = scene.menu ? nullptr : scene.camp;
     const glm::vec3 lightDirection = camp ? (night ? moonDirection : campSunDirection) : sunDirection;
     const glm::vec3 direction = forward(car.heading);
-    const glm::vec3 orbit = forward(car.heading + camera.yaw);
+    // The jet points almost directly at the standard chase camera.
+    const float chaseOffset = !scene.menu && asset.model == CarModel::Maelstrom ? 0.31f : 0.0f;
+    const glm::vec3 orbit = forward(car.heading + camera.yaw + chaseOffset);
     const float pitch = 0.35f + camera.pitch;
-    const float cameraDistance = scene.titleDrift ? 5.65f : (scene.menu ? 6.1f : 7.2f);
+    const float launchPullback = 0.80f * car.turbineLaunch * (1.0f - car.turbineLaunch);
+    const float cameraDistance = scene.titleDrift ? 5.65f : (scene.menu ? 6.1f : 7.2f + launchPullback);
     const glm::vec3 focus = car.position + up * (0.45f + car.suspension.heave * 0.30f);
     const glm::vec3 cameraSide = glm::cross(orbit, up);
     const float phase = camera.vibrationPhase;
@@ -1099,7 +1102,9 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
         });
         const auto& outlets = car.setup.isDiesel() ? asset.dieselExhaust : asset.gasolineExhaust;
         const float rpmFraction = (car.rpm - idleRpm) / (engineSpec(asset.model, car.setup.engine).torqueCurve.back().rpm - idleRpm);
-        const float exhaustFlow = car.engineLoad * glm::smoothstep(0.08f, 0.8f, rpmFraction);
+        const float exhaustFlow = isTurbine(asset.model, car.setup.engine)
+            ? car.turbineExhaustFlow()
+            : car.engineLoad * glm::smoothstep(0.08f, 0.8f, rpmFraction);
         camp_->grass().draw(viewProjection, lighting, lamps, camp->origin(), scene.time, night, outlets, bodyModel, exhaustFlow);
         glUseProgram(program_);
     } else if (!scene.menu) {
@@ -1159,7 +1164,11 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
     glDisable(GL_CULL_FACE);
     glDisable(GL_BLEND);
 
-    if (!scene.menu || scene.titleDrift) effects.renderSmoke(viewProjection, view, eye, night);
+    glm::vec4 jetScreen(0.0f);
+    if (!scene.menu || scene.titleDrift) {
+        effects.renderSmoke(viewProjection, view, eye, night);
+        jetScreen = effects.renderJet(asset, car, bodyModel, viewProjection, eye, night);
+    }
     if (camp) {
         const auto& quality = camp_->quality();
         post_.renderCampFog(glm::inverse(viewProjection), eye, lighting, lightDirection, camp->origin(), car.position.y,
@@ -1170,5 +1179,6 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
     if (!night && !scene.menu && projectedSun.w > 0.0f) {
         sunScreen = glm::vec3(glm::vec2(projectedSun) * (0.5f / projectedSun.w) + 0.5f, 1.0f);
     }
-    post_.present(sunScreen, camera.speedEffect, scene.ripple, scene.menu, graphics_.bloom);
+    post_.present(sunScreen, camera.speedEffect, scene.ripple, scene.menu, graphics_.bloom,
+                  graphics_.bloom ? jetScreen : glm::vec4(0.0f));
 }

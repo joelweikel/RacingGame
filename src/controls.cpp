@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <vector>
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten/emscripten.h>
@@ -44,7 +45,7 @@ constexpr int axis(int n, bool positive) { return axisBase + n * 2 + static_cast
 constexpr int endAxis = axis(GLFW_GAMEPAD_AXIS_LAST, true);
 constexpr std::array<int, actionCount> defaultKeys{
     GLFW_KEY_W, GLFW_KEY_S, GLFW_KEY_A, GLFW_KEY_D, GLFW_KEY_LEFT_SHIFT, GLFW_KEY_SPACE, GLFW_KEY_Q, GLFW_KEY_E,
-    GLFW_KEY_M, GLFW_KEY_N, GLFW_KEY_R, GLFW_KEY_ESCAPE, GLFW_KEY_J, GLFW_KEY_L, GLFW_KEY_I, GLFW_KEY_K
+    GLFW_KEY_M, GLFW_KEY_N, GLFW_KEY_R, GLFW_KEY_ESCAPE, GLFW_KEY_J, GLFW_KEY_L, GLFW_KEY_I, GLFW_KEY_K, GLFW_KEY_Z
 };
 constexpr std::array<int, actionCount> defaultPad{
     axis(GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER, true), axis(GLFW_GAMEPAD_AXIS_LEFT_TRIGGER, true),
@@ -52,7 +53,7 @@ constexpr std::array<int, actionCount> defaultPad{
     GLFW_GAMEPAD_BUTTON_LEFT_BUMPER, GLFW_GAMEPAD_BUTTON_RIGHT_BUMPER, GLFW_GAMEPAD_BUTTON_BACK,
     GLFW_GAMEPAD_BUTTON_Y, GLFW_GAMEPAD_BUTTON_B, GLFW_GAMEPAD_BUTTON_START,
     axis(GLFW_GAMEPAD_AXIS_RIGHT_X, false), axis(GLFW_GAMEPAD_AXIS_RIGHT_X, true),
-    axis(GLFW_GAMEPAD_AXIS_RIGHT_Y, false), axis(GLFW_GAMEPAD_AXIS_RIGHT_Y, true)
+    axis(GLFW_GAMEPAD_AXIS_RIGHT_Y, false), axis(GLFW_GAMEPAD_AXIS_RIGHT_Y, true), GLFW_GAMEPAD_BUTTON_LEFT_THUMB
 };
 
 bool down(GLFWwindow* window, int key) { return glfwGetKey(window, key) == GLFW_PRESS; }
@@ -105,11 +106,18 @@ void Controls::load()
 #endif
     auto keys = keyboard_;
     auto pad = gamepad_;
-    for (auto& key : keys) {
-        if (!(stream >> key) || key < GLFW_KEY_SPACE || key > GLFW_KEY_LAST) return;
-    }
-    for (auto& code : pad) {
-        if (!(stream >> code) || code < 0 || (code > GLFW_GAMEPAD_BUTTON_LAST && code < axisBase) || code > endAxis) return;
+    std::vector<int> bindings;
+    for (int binding; stream >> binding;) bindings.push_back(binding);
+    // Older profiles saved the keyboard and gamepad without a clutch binding.
+    const int count = bindings.size() == 2 * (actionCount - 1) ? actionCount - 1 : actionCount;
+    if (bindings.size() != static_cast<std::size_t>(2 * count)) return;
+    for (int i = 0; i < count; ++i) {
+        const int key = bindings[i];
+        const int code = bindings[count + i];
+        if (key < GLFW_KEY_SPACE || key > GLFW_KEY_LAST ||
+            code < 0 || (code > GLFW_GAMEPAD_BUTTON_LAST && code < axisBase) || code > endAxis) return;
+        keys[i] = key;
+        pad[i] = code;
     }
     keyboard_ = keys;
     gamepad_ = pad;
@@ -179,7 +187,7 @@ void Controls::poll()
         values_[i] = down(window_, keyboard_[i]) ? 1.0f : joystick_ >= 0 ? gamepadValue(gamepad_[i], pad_) : 0.0f;
     }
     // Arrow keys remain usable on the default keyboard driving layout.
-    if (keyboard_ == defaultKeys) {
+    if (std::equal(keyboard_.begin(), keyboard_.end() - 1, defaultKeys.begin())) {
         if (down(window_, GLFW_KEY_UP)) values_[index(Action::Accelerate)] = 1.0f;
         if (down(window_, GLFW_KEY_DOWN)) values_[index(Action::Reverse)] = 1.0f;
         if (down(window_, GLFW_KEY_LEFT)) values_[index(Action::Left)] = 1.0f;
@@ -214,9 +222,13 @@ void Controls::poll()
 
 DriveInput Controls::drive() const
 {
-    return {values_[index(Action::Accelerate)] - values_[index(Action::Reverse)],
+    const float accelerate = values_[index(Action::Accelerate)];
+    const float reverse = values_[index(Action::Reverse)];
+    const bool launch = accelerate > 0.5f && reverse > 0.5f;
+    return {launch ? accelerate : accelerate - reverse,
             values_[index(Action::Left)] - values_[index(Action::Right)],
-            values_[index(Action::Brake)] > 0.5f, values_[index(Action::Handbrake)] > 0.5f};
+            values_[index(Action::Brake)] > 0.5f, values_[index(Action::Handbrake)] > 0.5f,
+            values_[index(Action::Clutch)] > 0.5f, launch};
 }
 
 void Controls::setMouseLook(bool enabled)

@@ -35,13 +35,15 @@ public:
     void finish();
     void rect(UiBox box, glm::vec4 color);
     void gradient(UiBox box, glm::vec4 top, glm::vec4 bottom);
-    void roundedGradient(UiBox box, float radius, glm::vec4 top, glm::vec4 bottom);
+    void roundedGradient(UiBox box, float radius, glm::vec4 start, glm::vec4 end, bool horizontal = false);
     void beveled(UiBox box, float radius, glm::vec4 top, glm::vec4 bottom,
                  glm::vec4 rimTop, glm::vec4 rimBottom);
     void bloom(UiBox source, glm::vec4 color);
     void rounded(UiBox box, float radius, glm::vec4 color);
     void line(glm::vec2 from, glm::vec2 to, float thickness, glm::vec4 color);
     void arc(glm::vec2 center, glm::vec2 radius, float start, float end, float thickness, glm::vec4 color);
+    void arcGradient(glm::vec2 center, glm::vec2 radius, float start, float end, float thickness,
+                     glm::vec4 startColor, glm::vec4 endColor);
     void circle(glm::vec2 center, float radius, glm::vec4 color);
     void poly(std::initializer_list<glm::vec2> points, glm::vec4 color);
     void text(std::string_view value, glm::vec2 top, float size, glm::vec4 color, UiFont font = UiFont::Label);

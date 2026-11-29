@@ -21,12 +21,14 @@ public:
     void renderContactShadow(const CarAsset& asset, const CarState& car, const glm::mat4& viewProjection);
     void renderMarks(const glm::mat4& viewProjection, std::size_t fadeTail = 0, bool groundDepth = false);
     void renderSmoke(const glm::mat4& viewProjection, const glm::mat4& view, const glm::vec3& eye, bool night);
+    glm::vec4 renderJet(const CarAsset& asset, const CarState& car, const glm::mat4& body,
+                       const glm::mat4& viewProjection, const glm::vec3& eye, bool night);
 
     std::size_t markCount() const { return marks_.size(); }
     std::size_t smokeCount() const { return smoke_.size(); }
 
 private:
-    enum class ParticleKind { TireSmoke, Soot, Flame, DirtDust, GravelDust, SandDust };
+    enum class ParticleKind { TireSmoke, Soot, Flame, DirtDust, GravelDust, SandDust, JetVapor };
 
     struct Emitter {
         glm::vec3 lastMark{0.0f};
@@ -83,4 +85,9 @@ private:
     GLint viewProjection_ = -1;
     GLint effectPass_ = -1;
     GLint night_ = -1;
+    GLuint jetProgram_ = 0;
+    GLuint jetArray_ = 0;
+    GLint jetToClip_ = -1;
+    GLint jetEye_ = -1;
+    GLint jetState_ = -1;
 };

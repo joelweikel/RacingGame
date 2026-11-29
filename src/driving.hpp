@@ -12,6 +12,8 @@ struct DriveInput {
     float steering = 0.0f;
     bool serviceBrake = false;
     bool handbrake = false;
+    bool clutch = false;
+    bool launch = false;
 };
 
 struct WheelState {
@@ -43,6 +45,8 @@ struct CarState {
     int gear = 1;
     bool automatic = true;
     bool brakeLights = false;
+    bool clutchDisengaged = false;
+    bool launchStaged = false;
     float rpm = idleRpm;
     float shiftTime = 0.0f;
     CarSetup setup;
@@ -53,6 +57,20 @@ struct CarState {
     float soot = 0.0f;
     float afterfire = 0.0f;
     bool shiftFirePending = false;
+    float turbineSpool = 0.0f;
+    float electricHorsepower = 0.0f;
+    float turbineCoupling = 1.0f;
+    float turbinePulsePhase = 0.0f;
+    float turbineLaunch = 0.0f;
+    unsigned turbineEngagements = 0;
+
+    float turbineExhaustFlow() const {
+        return turbineSpool * turbineSpool * glm::mix(1.0f, 0.32f, turbineCoupling);
+    }
+
+    float turbinePlumeLength() const {
+        return 0.16f + turbineSpool * turbineSpool * glm::mix(2.46f, 0.42f, turbineCoupling);
+    }
 };
 
 void drive(CarState& car, const CarAsset& asset, const DriveInput& input, float dt, const CampWorld* camp = nullptr,

@@ -49,10 +49,10 @@ constexpr std::array settingsTabs{"Controls", "Graphics", "Credits"};
 constexpr std::array qualityLabels{"Automatic", "Low", "Medium", "High"};
 constexpr std::array scaleLabels{"67%", "85%", "100%"};
 constexpr int graphicsRows = 5;
-constexpr int bindingRows = actionCount / 2;
+constexpr int bindingRows = (actionCount + 1) / 2;
 
 UiBox settingsTabBox(int i) { return {72.0f + i * 166.0f, 152, 156, 41}; }
-UiBox bindingBox(int i) { return {96.0f + (i / bindingRows) * 552.0f, 285.0f + (i % bindingRows) * 41.0f, 528, 36}; }
+UiBox bindingBox(int i) { return {96.0f + (i / bindingRows) * 552.0f, 278.0f + (i % bindingRows) * 38.0f, 528, 35}; }
 UiBox graphicsBox(int i) { return {96, 231.0f + i * 76.0f, 1080, 66}; }
 UiBox creditBox(int i) { return {96, 240.0f + i * 55.0f, 324, 44}; }
 constexpr UiBox goButton{842, 560, 358, 70};
@@ -71,7 +71,7 @@ enum class Icon { Play, Players, Controls, Car, Map, Oval, Restart, Exit };
 
 std::string_view manufacturer(CarModel model)
 {
-    return model == CarModel::Gale ? "Joeltech" : "Slim Motorsports";
+    return model == CarModel::Gale || model == CarModel::Maelstrom ? "Joeltech" : "Slim Motorsports";
 }
 
 void centered(UiDraw& ui, std::string_view name, glm::vec2 center, float size, glm::vec4 color, UiFont font = UiFont::Label)
@@ -301,12 +301,13 @@ void drawEngine(UiDraw& ui, const EngineSpec& engine, float intake)
         ui.text(std::to_string(std::lround(torqueLimit * fraction)), {plot.x + plot.w + 9, y - 9}, 16, torqueColor);
         ui.line({plot.x, y}, {plot.x + plot.w, y}, 1, rail);
     }
-    for (int rpm = 0; rpm <= rpmLimit; rpm += 1000) {
+    const int rpmStep = rpmLimit > 20000.0f ? 10000 : 1000;
+    for (int rpm = 0; rpm <= rpmLimit; rpm += rpmStep) {
         const float x = xAt(static_cast<float>(rpm));
         ui.line({x, plot.y}, {x, plot.y + plot.h}, 1, rail);
         centered(ui, rpm == 0 ? "0" : std::to_string(rpm / 1000) + "k", {x, 606}, 16, muted);
     }
-    ui.text("RPM", {1149, 597}, 16, muted);
+    ui.text("RPM", {1184 - ui.measure("RPM", 16), 597}, 16, muted);
 
     const auto drawCurve = [&](glm::vec4 color, bool power) {
         glm::vec2 previous;
@@ -322,19 +323,27 @@ void drawEngine(UiDraw& ui, const EngineSpec& engine, float intake)
     drawCurve(powerColor, true);
 }
 
-void driveSplit(UiDraw& ui, const CarSpec& spec)
+void driveSplit(UiDraw& ui, const CarSpec& spec, bool turbine, float y)
 {
-    constexpr UiBox b{72, 474, 456, 139};
+    const UiBox b{72, y, 456, 139};
     panel(ui, b);
-    ui.text("DRIVE DISTRIBUTION", {90, 486}, 17, white);
+    if (turbine) {
+        ui.text("HYBRID AWD", {90, y + 12}, 17, white);
+        ui.text("Front axle", {90, y + 43}, 18, muted);
+        ui.text("Rear axle", {280, y + 43}, 18, muted);
+        ui.text("200 hp electric", {90, y + 66}, 23, white);
+        ui.text("Turbine + 200 hp electric", {280, y + 66}, 23, white);
+        return;
+    }
+    ui.text("DRIVE DISTRIBUTION", {90, y + 12}, 17, white);
     const int rear = static_cast<int>(std::lround(spec.rearDriveFraction * 100.0f));
     const auto frontLabel = spec.onDemandAwd ? "Front  " + std::to_string(100 - rear) + "-100%"
                                              : "Front  " + std::to_string(100 - rear) + "%";
     const auto rearLabel = "Rear  " + std::string(spec.onDemandAwd ? "0-" : "") + std::to_string(rear) + "%";
-    if (spec.onDemandAwd) ui.text("AWD on demand", {90, 507}, 16, muted);
-    ui.text(frontLabel, {90, 569}, 20, white);
-    ui.text(rearLabel, {510 - ui.measure(rearLabel, 20), 569}, 20, white);
-    constexpr UiBox bar{90, 529, 420, 24};
+    if (spec.onDemandAwd) ui.text("AWD on demand", {90, y + 33}, 16, muted);
+    ui.text(frontLabel, {90, y + 95}, 20, white);
+    ui.text(rearLabel, {510 - ui.measure(rearLabel, 20), y + 95}, 20, white);
+    const UiBox bar{90, y + 55, 420, 24};
     ui.roundedGradient(bar, 6, dark, ink);
     for (int i = 0; i < 20; ++i) {
         const float x = bar.x + 5 + i * 20.6f;
@@ -442,7 +451,7 @@ Menu::Menu(CarModel initialModel, const std::filesystem::path& assets)
     char graphicsData[64]{};
     readGraphicsPreferences(graphicsData, sizeof(graphicsData));
     std::istringstream graphicsFile(graphicsData);
-    char data[128]{};
+    char data[256]{};
     readGaragePreferences(data, sizeof(data));
     std::istringstream file(data);
 #else
@@ -464,9 +473,9 @@ Menu::Menu(CarModel initialModel, const std::filesystem::path& assets)
         int engine = 0;
         if (!(file >> loaded.paint.r >> loaded.paint.g >> loaded.paint.b >>
               loaded.hoodIntake >> loaded.wing >> loaded.splitter >> engine)) return;
-        if (engine >= 0 && engine < engineChoiceCount(static_cast<CarModel>(i))) {
-            loaded.engine = static_cast<EngineChoice>(engine);
-        }
+        const auto choices = engineChoices(static_cast<CarModel>(i));
+        const auto savedEngine = static_cast<EngineChoice>(engine);
+        if (std::find(choices.begin(), choices.end(), savedEngine) != choices.end()) loaded.engine = savedEngine;
         auto& config = setups_[i];
         if (loaded.paint == glm::ivec3(-1) ||
             (glm::all(glm::greaterThanEqual(loaded.paint, glm::ivec3(0))) &&
@@ -524,7 +533,9 @@ UiBox Menu::option(int index) const
 {
     switch (screen_) {
     case Screen::Main: return {72, 352.0f + index * 89.0f, 456, 73};
-    case Screen::Cars: return {72, 207.0f + index * 86.0f, 456, 73};
+    case Screen::Cars:
+        return cars_.size() > 3 ? UiBox{72, 207.0f + index * 73.0f, 456, 66}
+                                : UiBox{72, 207.0f + index * 86.0f, 456, 73};
     case Screen::Garage:
         return index == garageContinue ? UiBox{72, 568, 456, 63} : UiBox{82, 210.0f + index * 47.0f, 436, 41};
     case Screen::Maps: return {72, 201.0f + index * 82.0f, 456, 73};
@@ -812,6 +823,7 @@ void Menu::drawSettings(UiDraw& ui, const Controls& controls) const
             ui.text(controllerBindings_ ? "Hold B to cancel" : "Select Cancel to close", {284, 630}, 21, muted);
         } else {
             ui.text(pad ? "A to rebind" : "Enter to rebind", {284, 630}, 21, muted);
+            ui.text("Hold Accelerate + Reverse to stage. Release Reverse to launch.", {653, 630}, 20, muted);
         }
     } else if (settingsTab_ == SettingsTab::Graphics) {
         constexpr std::array titles{"Graphics preset", "Scenery LOD", "Render scale", "Bloom", "Track reflections"};
@@ -899,13 +911,12 @@ bool Menu::updateGarage(const MenuInput& input, glm::vec2 cursor, float dt, bool
         }
     } else if (activated || input.left || input.right) {
         if (focus_ == engineRow) {
-            const int count = engineChoiceCount(selectedCar_);
+            auto choices = engineChoices(selectedCar_);
+            if (!dieselAvailable_) choices.erase(std::remove(choices.begin(), choices.end(), EngineChoice::Diesel), choices.end());
+            const int count = static_cast<int>(choices.size());
             const int direction = input.left ? -1 : 1;
-            int choice = static_cast<int>(setup.engine);
-            do {
-                choice = (choice + direction + count) % count;
-            } while (!dieselAvailable_ && choice == static_cast<int>(EngineChoice::Diesel));
-            setup.engine = static_cast<EngineChoice>(choice);
+            const int current = static_cast<int>(std::find(choices.begin(), choices.end(), setup.engine) - choices.begin());
+            setup.engine = choices[(current + direction + count) % count];
         } else if (focus_ < engineRow && garageParts_[focus_ - 3]) {
             auto& enabled = setup.*garageToggles[focus_ - 3];
             enabled = input.right || (!input.left && !enabled);
@@ -920,8 +931,10 @@ void Menu::drawGarage(UiDraw& ui, bool pad) const
     const auto paint = config.paint.x < 0 ? stockPaint_ : config.paint;
     const auto& engine = engineSpec(selectedCar_, config.engine);
     const float basePower = peakHorsepower(engine);
-    const auto intakeGain = std::lround(basePower * intakeTorqueMultiplier) - std::lround(basePower);
-    const float intake = config.hoodIntake ? intakeTorqueMultiplier : 1.0f;
+    CarSetup withIntake = config;
+    withIntake.hoodIntake = true;
+    const auto intakeGain = std::lround(basePower * intakeMultiplier(selectedCar_, withIntake)) - std::lround(basePower);
+    const float intake = intakeMultiplier(selectedCar_, config);
     ui.text("Garage", {69, 113}, 75, ink, italic);
     panel(ui, {72, 199, 456, 347});
     for (int i = 0; i < garageContinue; ++i) {
@@ -946,7 +959,7 @@ void Menu::drawGarage(UiDraw& ui, bool pad) const
             const bool available = isEngine || garageParts_[i - 3];
             const bool enabled = isEngine ? config.engine != EngineChoice::Stock : config.*garageToggles[i - 3];
             const std::string value = isEngine ? std::string(engine.name) :
-                !available ? "Unavailable" : i == 3
+                !available ? "Unavailable" : i == 3 && intakeGain > 0
                     ? (enabled ? "+" : "Off  /  +") + std::to_string(intakeGain) + " hp"
                     : enabled ? "Equipped" : "Off";
             ui.text(value, {row.x + row.w - 14 - ui.measure(value, 20), row.y + 9}, 20,
@@ -1033,7 +1046,7 @@ void Menu::draw(UiDraw& ui, const Controls& controls) const
             }
             panel(ui, {854, 552, 346, 78});
             ui.text(spec.name, {880, 569}, 43, white, italic);
-            ui.text(drivetrain(spec), {1115, 580}, 26, muted, italic);
+            ui.text(isTurbine(model, EngineChoice::Stock) ? "AWD" : drivetrain(spec), {1115, 580}, 26, muted, italic);
         }
     } else if (screen_ == Screen::Cars) {
         ui.text("Choose a car", {69, 116}, 75, ink, italic);
@@ -1041,11 +1054,13 @@ void Menu::draw(UiDraw& ui, const Controls& controls) const
             const CarModel choice = cars_[i];
             button(ui, option(i), carSpec(choice).name, focus_ == i, time_, Icon::Car, manufacturer(choice));
         }
-        driveSplit(ui, spec);
+        const bool hybrid = isTurbine(model, EngineChoice::Stock);
+        driveSplit(ui, spec, hybrid, cars_.size() > 3 ? 507.0f : 474.0f);
         panel(ui, {606, 543, 594, 81});
         ui.text(spec.name, {626, 560}, 40, white, italic);
-        const std::array values{std::to_string(std::lround(peakHorsepower(engineSpec(model)))) + " hp", std::to_string(static_cast<int>(spec.mass)) + " kg",
-                                std::string(drivetrain(spec))};
+        const std::array values{std::to_string(std::lround(peakHorsepower(engineSpec(model)))) + " hp",
+                                std::to_string(static_cast<int>(spec.mass)) + " kg",
+                                hybrid ? std::string("AWD") : std::string(drivetrain(spec))};
         constexpr std::array labels{"POWER", "WEIGHT", "DRIVE"};
         for (int i = 0; i < 3; ++i) {
             const float x = 835.0f + 121.0f * i;

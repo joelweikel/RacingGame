@@ -167,6 +167,7 @@ uniform sampler2D uDepth;
 uniform sampler2D uFog;
 uniform bool uFogEnabled;
 uniform vec3 uSunScreen;
+uniform vec4 uJetScreen;
 uniform float uAspect;
 uniform float uSpeedEffect;
 uniform vec3 uRipple;
@@ -201,6 +202,31 @@ vec3 flare(vec2 uv) {
     float red = 0.072 * exp(-abs(wideGhost - 0.051) * 83.0) * (1.0 - smoothstep(0.056, 0.12, wideGhost));
     return intensity * ((haze + streak) * vec3(1.0, 0.72, 0.42) +
                         blue * vec3(0.31, 0.66, 1.0) + red * vec3(1.0, 0.36, 0.14));
+}
+
+vec3 jetFlare(vec2 uv) {
+    vec2 source = uJetScreen.xy;
+    if (uJetScreen.w == 0.0 || any(lessThan(source, vec2(0.0))) || any(greaterThan(source, vec2(1.0)))) {
+        return vec3(0.0);
+    }
+    float depth = uJetScreen.z - 0.00002;
+    vec2 tap = 2.0 / vec2(textureSize(uDepth, 0));
+    float visible = (step(depth, texture(uDepth, source).r) +
+                     step(depth, texture(uDepth, source + vec2(tap.x, 0.0)).r) +
+                     step(depth, texture(uDepth, source - vec2(tap.x, 0.0)).r) +
+                     step(depth, texture(uDepth, source + vec2(0.0, tap.y)).r) +
+                     step(depth, texture(uDepth, source - vec2(0.0, tap.y)).r)) * 0.2;
+    if (uFogEnabled) visible *= texture(uFog, source).a;
+    vec2 edge = min(source, 1.0 - source);
+    float intensity = uJetScreen.w * visible * smoothstep(0.0, 0.10, min(edge.x, edge.y));
+    vec2 scale = vec2(uAspect, 1.0);
+    vec2 delta = (uv - source) * scale;
+    float halo = 0.20 * exp(-dot(delta, delta) * 205.0);
+    float streak = 0.28 * exp(-abs(delta.y) * 230.0 - abs(delta.x) * 9.0);
+    vec2 axis = vec2(0.5) - source;
+    float ghost = length((uv - (vec2(0.5) + axis * 0.6)) * scale);
+    float reflection = 0.054 * (1.0 - smoothstep(0.011, 0.046, ghost));
+    return intensity * ((halo + streak) * vec3(0.11, 0.46, 1.0) + reflection * vec3(0.28, 0.61, 1.0));
 }
 
 float compressPeak(float peak) {
@@ -251,7 +277,7 @@ void main() {
         scene = scene * fog.a + fog.rgb;
     }
     vec3 glow = uBloom ? texture(uGlow, uv).rgb * 0.40 : vec3(0.0);
-    vec3 color = scene + glow + flare(uv) + ring * vec3(0.24, 0.61, 0.85);
+    vec3 color = scene + glow + flare(uv) + jetFlare(uv) + ring * vec3(0.24, 0.61, 0.85);
     float peak = max(color.r, max(color.g, color.b));
     vec3 mapped = max(vec3(0.0), color * compressPeak(peak) / max(peak, 0.001));
     if (uMenu) mapped /= compressPeak(1.0);
@@ -409,6 +435,7 @@ PostProcess::PostProcess()
     }
     extractHighlights_ = glGetUniformLocation(downsampleProgram_, "uExtractHighlights");
     sunScreen_ = glGetUniformLocation(presentProgram_, "uSunScreen");
+    jetScreen_ = glGetUniformLocation(presentProgram_, "uJetScreen");
     aspect_ = glGetUniformLocation(presentProgram_, "uAspect");
     speedEffect_ = glGetUniformLocation(presentProgram_, "uSpeedEffect");
     ripple_ = glGetUniformLocation(presentProgram_, "uRipple");
@@ -586,7 +613,8 @@ void PostProcess::drawFullscreen() const
     glDrawArrays(GL_TRIANGLES, 0, 3);
 }
 
-void PostProcess::present(const glm::vec3& sunScreen, float speedEffect, const glm::vec3& ripple, bool menu, bool bloom)
+void PostProcess::present(const glm::vec3& sunScreen, float speedEffect, const glm::vec3& ripple, bool menu, bool bloom,
+                          const glm::vec4& jetScreen)
 {
     glDisable(GL_DEPTH_TEST);
     glBindVertexArray(array_);
@@ -622,6 +650,7 @@ void PostProcess::present(const glm::vec3& sunScreen, float speedEffect, const g
     glUniform1i(fogEnabledLocation_, fogEnabled_);
     glUniform1i(bloom_, bloom);
     glUniform3fv(sunScreen_, 1, glm::value_ptr(sunScreen));
+    glUniform4fv(jetScreen_, 1, glm::value_ptr(jetScreen));
     glUniform1f(aspect_, static_cast<float>(outputWidth_) / outputHeight_);
     glUniform1f(speedEffect_, speedEffect);
     glUniform3fv(ripple_, 1, glm::value_ptr(ripple));

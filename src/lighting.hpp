@@ -61,7 +61,8 @@ public:
     void renderCampFog(const glm::mat4& clipToWorld, const glm::vec3& eye, const SceneShadows& shadows,
                        const glm::vec3& lightDirection, glm::dvec2 origin, float groundHeight,
                        float time, bool night, float resolutionScale, int steps, float viewDistance);
-    void present(const glm::vec3& sunScreen, float speedEffect, const glm::vec3& ripple, bool menu, bool bloom);
+    void present(const glm::vec3& sunScreen, float speedEffect, const glm::vec3& ripple, bool menu, bool bloom,
+                 const glm::vec4& jetScreen = glm::vec4(0.0f));
 
 private:
     void resize(int width, int height);
@@ -107,6 +108,7 @@ private:
     GLint fogDistantDensity_ = -1;
     GLint extractHighlights_ = -1;
     GLint sunScreen_ = -1;
+    GLint jetScreen_ = -1;
     GLint aspect_ = -1;
     GLint speedEffect_ = -1;
     GLint ripple_ = -1;

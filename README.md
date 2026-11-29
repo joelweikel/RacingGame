@@ -2,12 +2,14 @@
 
 A WIP multiplayer party racing game set in the MMORP universe. Planned targets are WebAssembly, Wii U, and native PC with advanced graphics.
 
-![Blue Joeltech Gale on Dustline Oval with the splitter and rear wing equipped](screenshots/gale.png)
+<img src="screenshots/maelstrom.png" alt="Joeltech Maelstrom staging a launch on Dustline Oval with a blue turbine plume" width="49%">
+<img src="screenshots/gale.png" alt="Blue Joeltech Gale on Dustline Oval with the splitter and rear wing equipped" width="49%">
 
 <img src="screenshots/slimrider.png" alt="Red SlimRider on Dustline Oval" width="49%">
 <img src="screenshots/slim-cruiser.png" alt="Teal Slim Cruiser on Dustline Oval" width="49%">
 
-- **Joeltech Gale** has a mid-engine 3.9 L flat-plane V8 and 30:70 front-to-rear AWD.
+- **Joeltech Maelstrom** weighs 1,450 kg and has a 2,009 hp centrifugal gas turbine with a free power turbine driving the rear wheels. It has 200 hp of electric assist per axle, race-stiff springs, and downforce from both the body and the upward exhaust.
+- **Joeltech Gale** has 2+2 seating, a mid-engine 3.9 L flat-plane V8, and 30:70 front-to-rear AWD.
 - **Slim Motorsports SlimRider** has a 7.2 L V10 and rear-wheel drive.
 - **Slim Motorsports Slim Cruiser** has a 320 hp 2.0 L turbo inline-four, front-biased on-demand AWD, and SlimRider wheels.
 
@@ -15,13 +17,15 @@ A WIP multiplayer party racing game set in the MMORP universe. Planned targets a
 
 Choose a car under **Play** to open its garage. The RGB sliders adjust the body paint and brake calipers together. The garage shows engine specs and live horsepower and torque curves, and the hood intake shows how much horsepower it adds. The splitter and upgraded rear wing increase grip at speed and add drag. The stock wing is fitted whenever the upgrade is off.
 
-All three cars offer an Orange Autos turbo diesel swap. Slim Cruiser can also take a 431 hp Joeltech 3.0 L turbo inline-five. Each car's setup is saved when you leave the garage.
+Gale, SlimRider, and Slim Cruiser offer an Orange Autos turbo diesel swap. Slim Cruiser can also take a 431 hp Joeltech 3.0 L turbo inline-five. Maelstrom's swap is a 67 hp Morris Minor inline-four. Each car's setup is saved when you leave the garage.
 
 Drag the preview or use the look controls to orbit the car. The default look controls are the right stick or **I**, **J**, **K**, and **L**.
 
 ![Slim Cruiser in the garage with matching teal calipers, a Joeltech inline-five, and power and torque curves](screenshots/ui/garage.png)
 
-Hold the service brake and throttle to rev while parked. In Derelict Camp, aim a nearby exhaust outlet at the grass to see it bend. Gasoline cars spit flames on high-RPM shifts under throttle. Floor the diesel from low boost to roll coal, and watch the boost gauge as the turbo spools.
+Hold **Z** or click and hold the left stick to disengage the clutch. At a stop, hold **W + S** or both triggers to stage launch control. Keep accelerating and release reverse to launch. In the Maelstrom, hold the clutch and throttle to spool the turbine with both electric axles disengaged. The upward jet adds downforce and a little forward thrust, even while braking.
+
+In Derelict Camp, aim a nearby exhaust outlet at the grass to see it bend. Gasoline cars spit flames on high-RPM shifts under throttle. Floor the diesel from low boost to roll coal, and watch the boost gauge as the turbo spools.
 
 ## Derelict Camp trees
 

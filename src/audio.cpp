@@ -70,6 +70,7 @@ constexpr std::array<const char*, 4> galeRecordings{
     "gale-2977.wav", "gale-4438.wav", "gale-6040.wav", "gale-7252.wav"
 };
 constexpr float galeIdleRecordedRpm = 1230.0f;
+constexpr float tau = 6.28318531f;
 
 } // namespace
 
@@ -78,6 +79,8 @@ struct GameAudio::Playback {
     bool open = false;
     std::atomic<float> targetRpm{idleRpm}, targetThrottle{0.0f}, targetSlip{0.0f}, targetSpeed{0.0f}, targetGain{0.0f};
     std::atomic<float> targetTurbo{0.0f}, targetBoost{0.0f};
+    std::atomic<float> targetTurbineCoupling{1.0f};
+    std::atomic<unsigned> targetTurbineEngagements{0};
     std::atomic<CarModel> model{CarModel::SlimRider};
     std::atomic<EngineChoice> engineChoice{EngineChoice::Stock};
     std::atomic<bool> shifting{false}, afterfire{false};
@@ -90,6 +93,9 @@ struct GameAudio::Playback {
     float recordingBody = 0.0f, road = 0.0f, roadHigh = 0.0f;
     float galeIdleBody = 0.0f;
     float dieselBody = 0.0f, turbo = 0.0f, boost = 0.0f, turboPhase = 0.0f;
+    float turbineCoupling = 1.0f, rumblePhase = 0.0f, windLow = 0.0f, windHigh = 0.0f;
+    float clunkAge = 1.0f;
+    unsigned lastTurbineEngagements = 0;
     std::array<float, 2> dc{};
     float lastThrottle = 0.0f;
     bool lastAfterfire = false;
@@ -155,13 +161,19 @@ struct GameAudio::Playback {
         const auto carModel = model.load(std::memory_order_relaxed);
         const auto choice = engineChoice.load(std::memory_order_relaxed);
         const bool flatPlane = carModel == CarModel::Gale;
+        const bool turbine = isTurbine(carModel, choice);
         const bool compressionIgnition = choice == EngineChoice::Diesel;
         const bool shift = shifting.load(std::memory_order_relaxed);
         const bool fire = afterfire.load(std::memory_order_relaxed);
         const float shaft = targetTurbo.load(std::memory_order_relaxed);
         const float pressure = targetBoost.load(std::memory_order_relaxed);
+        const float coupling = targetTurbineCoupling.load(std::memory_order_relaxed);
+        const auto engagements = targetTurbineEngagements.load(std::memory_order_relaxed);
+        if (turbine && volume > 0.0f && engagements > lastTurbineEngagements) clunkAge = 0.0f;
+        if (!turbine || volume == 0.0f) clunkAge = 1.0f;
+        lastTurbineEngagements = engagements;
         engine.select(carModel, choice);
-        if (volume == 0.0f || compressionIgnition) {
+        if (volume == 0.0f || compressionIgnition || carModel == CarModel::Maelstrom) {
             pops = 0;
         } else if (fire && !lastAfterfire) {
             pops = 1;
@@ -188,7 +200,39 @@ struct GameAudio::Playback {
                 --pops;
                 untilPop = 2750 + static_cast<int>(720.0f * noise);
             }
-            auto motor = engine.sample(rpm, load, cut, noise);
+            EngineSound::Stereo motor;
+            if (turbine) {
+                const float spool = std::clamp((rpm - maelstromIdleRpm) / (maelstromMaxRpm - maelstromIdleRpm), 0.0f, 1.0f);
+                turbineCoupling += (coupling - turbineCoupling) * 0.0025f;
+                const float pitch = (75.0f + 1050.0f * std::pow(spool, 1.45f)) * (1.0f - 0.12f * turbineCoupling);
+                turboPhase += tau * pitch / gameAudioRate;
+                if (turboPhase > tau) turboPhase -= tau;
+                const float harmonic = mix(0.12f, 0.20f, turbineCoupling);
+                const float whine = (std::sin(turboPhase) + harmonic * std::sin(2.0f * turboPhase)) *
+                                    mix(0.042f, 0.032f, spool);
+                windLow += (noise - windLow) * 0.012f;
+                windHigh += (noise - windHigh) * 0.092f;
+                const float rumblePitch = 29.0f + (39.0f - 5.0f * turbineCoupling) * spool;
+                rumblePhase += tau * rumblePitch / gameAudioRate;
+                if (rumblePhase > tau) rumblePhase -= tau;
+                const float roar = smooth(0.38f, 0.94f, spool);
+                const float tearing = (windHigh - windLow) * mix(0.065f, 1.25f, roar) *
+                    (0.90f + 0.19f * std::sin(rumblePhase + windLow * 4.0f)) * (1.0f - 0.13f * turbineCoupling);
+                const float rumble = smooth(0.54f, 0.96f, spool) *
+                    (0.15f * std::sin(rumblePhase + windLow * 3.5f) + 0.040f * std::sin(rumblePhase * 2.0f) +
+                     0.89f * windLow);
+                float clunk = 0.0f;
+                if (clunkAge < 0.24f) {
+                    const float t = clunkAge;
+                    clunk = 0.44f * std::sin(tau * 60.0f * t) * std::exp(-30.0f * t) +
+                            0.24f * std::sin(tau * 182.0f * t) * std::exp(-72.0f * t) +
+                            (0.14f * std::sin(tau * 493.0f * t) + 0.09f * noise) * std::exp(-140.0f * t);
+                    clunkAge += 1.0f / gameAudioRate;
+                }
+                motor = {whine + tearing + rumble + clunk, whine * 0.94f + tearing * 0.88f + rumble + clunk * 0.95f};
+            } else {
+                motor = engine.sample(rpm, load, cut, noise);
+            }
             if (compressionIgnition) {
                 const float recording = dieselRecording.sample(std::clamp(rpm / 1050.0f, 0.78f, 4.35f));
                 dieselBody += (recording - dieselBody) * mix(0.10f, 0.42f, load);
@@ -196,7 +240,6 @@ struct GameAudio::Playback {
                     (dieselBody + (recording - dieselBody) * load * 0.65f) * (0.48f + load * 0.86f) * cut;
                 turbo += (shaft - turbo) * 0.0014f;
                 boost += (pressure - boost) * 0.0009f;
-                constexpr float tau = 6.28318531f;
                 turboPhase += tau * (280.0f + turbo * 2420.0f) / gameAudioRate;
                 if (turboPhase > tau) turboPhase -= tau;
                 const float whistle = (std::sin(turboPhase) + 0.16f * std::sin(2.0f * turboPhase)) *
@@ -258,6 +301,8 @@ void GameAudio::update(CarModel model, const CarState& car, bool driving)
     playback_->afterfire.store(driving && car.afterfire > 0.0f, std::memory_order_relaxed);
     playback_->targetTurbo.store(driving ? car.turboSpeed : 0.0f, std::memory_order_relaxed);
     playback_->targetBoost.store(driving ? car.boost : 0.0f, std::memory_order_relaxed);
+    playback_->targetTurbineCoupling.store(car.turbineCoupling, std::memory_order_relaxed);
+    playback_->targetTurbineEngagements.store(car.turbineEngagements, std::memory_order_relaxed);
     playback_->targetRpm.store(std::max(car.rpm, idleRpm), std::memory_order_relaxed);
     playback_->targetThrottle.store(load, std::memory_order_relaxed);
     playback_->targetSlip.store(driving ? (skid * 0.76f + totalSlip * 0.06f) * motion : 0.0f, std::memory_order_relaxed);

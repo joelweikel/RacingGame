@@ -365,26 +365,38 @@ const CarSpec& carSpec(CarModel model)
 {
     static constexpr CarSpec slimRider{
         "SlimRider", "cars.glb", 2.51f, 0.085f, 1540.0f, {2450.0f, 2180.0f, 650.0f},
-        0.48f, 0.0f, 1.0f,
+        0.48f, 0.0f, 1.0f, 1.08f,
     };
     static constexpr CarSpec gale{
         "Gale", "gale.glb", 2.65f, 0.075f, 1420.0f, {2100.0f, 1850.0f, 590.0f},
-        0.43f, 0.43f, 0.70f,
+        0.43f, 0.43f, 0.70f, 1.13f,
     };
     static constexpr CarSpec slimCruiser{
         "Slim Cruiser", "gale.glb", 2.63f, 0.075f, 1520.0f, {2380.0f, 2010.0f, 700.0f},
-        0.55f, 0.60f, 0.45f, true,
+        0.55f, 0.60f, 0.45f, 1.09f, true,
+    };
+    static constexpr CarSpec maelstrom{
+        "Maelstrom", "gale.glb", 2.78f, 0.075f, 1450.0f, {2180.0f, 1920.0f, 600.0f},
+        0.33f, 0.44f, 1.0f, 1.28f, false, 3.8f,
     };
     switch (model) {
+    case CarModel::Maelstrom: return maelstrom;
     case CarModel::Gale: return gale;
     case CarModel::SlimCruiser: return slimCruiser;
     default: return slimRider;
     }
 }
 
-int engineChoiceCount(CarModel model)
+std::vector<EngineChoice> engineChoices(CarModel model)
 {
-    return model == CarModel::SlimCruiser ? 3 : 2;
+    if (model == CarModel::Maelstrom) return {EngineChoice::Stock, EngineChoice::MorrisMinor};
+    if (model == CarModel::SlimCruiser) return {EngineChoice::Stock, EngineChoice::Diesel, EngineChoice::Joeltech};
+    return {EngineChoice::Stock, EngineChoice::Diesel};
+}
+
+float intakeMultiplier(CarModel model, const CarSetup& setup)
+{
+    return setup.hoodIntake && model != CarModel::Maelstrom ? intakeTorqueMultiplier : 1.0f;
 }
 
 const EngineSpec& engineSpec(CarModel model, EngineChoice choice)
@@ -413,6 +425,19 @@ const EngineSpec& engineSpec(CarModel model, EngineChoice choice)
         "Joeltech turbo I5", "Joeltech / 3.0 L inline-five / Turbo gasoline", 4.20f, 1.45f, 6850, 2700,
         {{{850, 155}, {1850, 355}, {2350, 545}, {5550, 545}, {6850, 445}, {7300, 380}}},
     };
+    static constexpr float turbineTorque = maelstromTurbineHp * wattsPerHorsepower * 60.0f /
+                                            (6.283185307f * maelstromMaxRpm);
+    static constexpr EngineSpec turbine{
+        "Free-power turbine", "Joeltech / Centrifugal gas turbine / 200 hp per axle assist", 1.0f, 0.0f,
+        maelstromMaxRpm, maelstromIdleRpm,
+        {{{maelstromIdleRpm, 0}, {19000, 24}, {27000, 75}, {35000, 139}, {43000, 213},
+          {maelstromMaxRpm, turbineTorque}}},
+    };
+    static constexpr EngineSpec morrisMinor{
+        "Morris Minor I4", "Morris Minor / Naturally aspirated inline-four", 4.22f, 0.0f, 5400, 2550,
+        {{{850, 48}, {1700, 77}, {2650, 96}, {3850, 98}, {5200, 91.75f}, {5700, 79}}},
+    };
+    if (model == CarModel::Maelstrom) return choice == EngineChoice::MorrisMinor ? morrisMinor : turbine;
     if (choice == EngineChoice::Diesel) return model == CarModel::SlimCruiser ? cruiserDiesel : diesel;
     if (model == CarModel::SlimCruiser) return choice == EngineChoice::Joeltech ? joeltech : slimCruiser;
     return model == CarModel::Gale ? gale : slimRider;
@@ -434,7 +459,7 @@ float engineTorque(const EngineSpec& engine, float rpm)
 
 float engineHorsepower(float rpm, float torque)
 {
-    return rpm * torque * (6.283185307f / (60.0f * 745.7f));
+    return rpm * torque * (6.283185307f / (60.0f * wattsPerHorsepower));
 }
 
 float peakHorsepower(const EngineSpec& engine)
@@ -456,11 +481,12 @@ CarAsset readCar(const cgltf_data& data, CarModel model)
 {
     const bool isGale = model == CarModel::Gale;
     const bool cruiser = model == CarModel::SlimCruiser;
+    const bool maelstrom = model == CarModel::Maelstrom;
     const cgltf_node* galeBody = isGale ? exactNode(data, "Body.001", true) : nullptr;
     const bool combinedGale = galeBody && exactNode(data, "Body", true);
-    const std::string_view suffix = cruiser ? ".002" : combinedGale ? ".001" : "";
-    const cgltf_node& body = galeBody ? *galeBody : meshNode(data, cruiser ? "Body.002" : "Body");
-    const cgltf_node* wheel = wheelNode(data, isGale ? "GaleWheel" : "SlimRiderWheel");
+    const std::string_view suffix = maelstrom ? ".003" : cruiser ? ".002" : combinedGale ? ".001" : "";
+    const cgltf_node& body = galeBody ? *galeBody : meshNode(data, maelstrom ? "Body.003" : cruiser ? "Body.002" : "Body");
+    const cgltf_node* wheel = wheelNode(data, isGale || maelstrom ? "GaleWheel" : "SlimRiderWheel");
     const bool faceMounted = wheel || wheelNode(data, "GaleWheel") || exactNode(data, "Exhaust", false);
     if (!wheel && isGale) wheel = exactNode(data, "SimpleWheel.001", true);
     if (!wheel) wheel = &meshNode(data, "SimpleWheel");
@@ -612,7 +638,7 @@ CarAsset readCar(const cgltf_data& data, CarModel model)
         addNamed("Diesel", CarPart::Diesel);
     } else if (cruiser) {
         addNamed("NormalExhaust", CarPart::Gasoline);
-    } else {
+    } else if (!maelstrom) {
         if (faceMounted) addNamed("Cylinder", CarPart::Gasoline);
         if (!hasSideExhaust) {
             const auto* side = exactNode(data, "Body.002", true) ? exactNode(data, "ExhaustSide.001", true)
@@ -628,7 +654,9 @@ CarAsset readCar(const cgltf_data& data, CarModel model)
     const auto rearOutlet = [&](const cgltf_node& node) {
         car.gasolineExhaust.push_back(outlet(node, glm::vec3(nodeTransform(node)[1])));
     };
-    if (combinedGale || cruiser) {
+    if (maelstrom) {
+        if (const auto* node = exactNode(data, "Exhaust.005", false)) rearOutlet(*node);
+    } else if (combinedGale || cruiser) {
         for (const char* name : {cruiser ? "Exhaust.003" : "Exhaust.001",
                                  cruiser ? "Exhaust.004" : "Exhaust.002"}) {
             if (const auto* node = exactNode(data, name, false)) rearOutlet(*node);
@@ -643,7 +671,7 @@ CarAsset readCar(const cgltf_data& data, CarModel model)
     } else if (const auto* node = namedNode(data, "Exhaust", false)) {
         rearOutlet(*node);
     }
-    if (!isGale) {
+    if (!isGale && !maelstrom) {
         const auto* side = cruiser ? exactNode(data, "DieselExhaust.001", false)
                                    : namedNode(data, "DieselExhaust", false);
         if (side) {
@@ -651,7 +679,7 @@ CarAsset readCar(const cgltf_data& data, CarModel model)
             car.dieselExhaust.push_back(outlet(*side, glm::vec3(nodeTransform(*side)[2])));
         }
     }
-    if (car.dieselExhaust.empty()) car.dieselExhaust = car.gasolineExhaust;
+    if (car.dieselExhaust.empty() && !maelstrom) car.dieselExhaust = car.gasolineExhaust;
 
     for (const MeshPart& part : car.wheel) {
         for (const Vertex& vertex : part.vertices) {
@@ -682,6 +710,7 @@ std::vector<CarModel> availableCars(const std::filesystem::path& assets)
         const GltfFile file(path);
         models.insert(models.begin(), CarModel::Gale);
         if (exactNode(*file.data, "Body.002", true)) models.push_back(CarModel::SlimCruiser);
+        if (exactNode(*file.data, "Body.003", true)) models.push_back(CarModel::Maelstrom);
     }
     return models;
 }

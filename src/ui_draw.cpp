@@ -290,15 +290,16 @@ void UiDraw::rounded(UiBox b, float radius, glm::vec4 color)
     roundedGradient(b, radius, color, color);
 }
 
-void UiDraw::roundedGradient(UiBox b, float radius, glm::vec4 top, glm::vec4 bottom)
+void UiDraw::roundedGradient(UiBox b, float radius, glm::vec4 start, glm::vec4 end, bool horizontal)
 {
     radius = std::clamp(radius, 0.0f, std::min(b.w, b.h) * 0.5f);
     const glm::vec2 centers[]{{b.x + b.w - radius, b.y + radius}, {b.x + b.w - radius, b.y + b.h - radius},
                               {b.x + radius, b.y + b.h - radius}, {b.x + radius, b.y + radius}};
     glm::vec2 previous{b.x + radius, b.y};
-    const Vertex center{b.center(), solid, glm::mix(top, bottom, 0.5f)};
+    const Vertex center{b.center(), solid, glm::mix(start, end, 0.5f)};
     const auto vertex = [&](glm::vec2 point) {
-        return Vertex{point, solid, glm::mix(top, bottom, (point.y - b.y) / b.h)};
+        const float fraction = horizontal ? (point.x - b.x) / b.w : (point.y - b.y) / b.h;
+        return Vertex{point, solid, glm::mix(start, end, fraction)};
     };
     for (int corner = 0; corner < 4; ++corner) {
         for (int step = 0; step <= 10; ++step) {
@@ -321,15 +322,25 @@ void UiDraw::line(glm::vec2 from, glm::vec2 to, float thickness, glm::vec4 color
 
 void UiDraw::arc(glm::vec2 center, glm::vec2 radius, float start, float end, float thickness, glm::vec4 color)
 {
+    arcGradient(center, radius, start, end, thickness, color, color);
+}
+
+void UiDraw::arcGradient(glm::vec2 center, glm::vec2 radius, float start, float end, float thickness,
+                         glm::vec4 startColor, glm::vec4 endColor)
+{
     const int steps = std::max(1, static_cast<int>(std::abs(end - start) * 22.0f));
     const auto inner = glm::max(radius - thickness * 0.5f, glm::vec2(0));
     const auto outer = radius + thickness * 0.5f;
     auto previous = polar(start);
+    auto previousColor = startColor;
     for (int i = 1; i <= steps; ++i) {
-        const auto next = polar(start + (end - start) * i / steps);
-        quad({center + previous * inner, solid, color}, {center + next * inner, solid, color},
-             {center + next * outer, solid, color}, {center + previous * outer, solid, color});
+        const float fraction = static_cast<float>(i) / steps;
+        const auto next = polar(glm::mix(start, end, fraction));
+        const auto color = glm::mix(startColor, endColor, fraction);
+        quad({center + previous * inner, solid, previousColor}, {center + next * inner, solid, color},
+             {center + next * outer, solid, color}, {center + previous * outer, solid, previousColor});
         previous = next;
+        previousColor = color;
     }
 }
 
