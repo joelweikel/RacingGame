@@ -156,6 +156,7 @@ Surface readSurface(const cgltf_material* material, const glm::vec3& fallbackCol
     surface.emission = glm::make_vec3(material->emissive_factor) * strength;
     if (material->has_clearcoat) {
         surface.clearcoat = material->clearcoat.clearcoat_factor;
+        surface.clearcoatRoughness = material->clearcoat.clearcoat_roughness_factor;
     }
     if (!carMaterials) return surface;
 
@@ -164,19 +165,27 @@ Surface readSurface(const cgltf_material* material, const glm::vec3& fallbackCol
                    [](unsigned char letter) { return static_cast<char>(std::tolower(letter)); });
     if (name == "paint" || name == "painty") {
         surface.paint = true;
-        surface.roughness = 0.21f;
-        surface.metallic = 0.28f;
+        surface.roughness = 0.32f;
+        surface.metallic = 0.20f;
         surface.clearcoat = 1.0f;
+        surface.clearcoatRoughness = 0.08f;
+    } else if (name == "windows") {
+        surface.metallic = 0.0f;
+        surface.roughness = 0.19f;
+        surface.clearcoat = 1.0f;
+        surface.clearcoatRoughness = 0.075f;
     } else if (name == "black") {
         surface.color = glm::vec3(0.006f, 0.008f, 0.010f);
         surface.metallic = 0.0f;
         surface.roughness = 0.16f;
         surface.clearcoat = 0.75f;
     } else if (name == "glass") {
-        surface.color = glm::vec3(0.92f, 0.96f, 1.0f);
+        // The car exports use Glass for the headlight covers and Windows for the cabin.
+        surface.color = glm::vec3(0.97f, 0.99f, 1.0f);
         surface.metallic = 0.0f;
-        surface.roughness = 0.09f;
-        surface.opacity = 0.14f;
+        surface.roughness = 0.14f;
+        surface.opacity = 0.07f;
+        surface.thinLens = true;
     } else if (name == "tailglass") {
         surface.color = glm::vec3(0.53f, 0.012f, 0.02f);
         surface.metallic = 0.0f;

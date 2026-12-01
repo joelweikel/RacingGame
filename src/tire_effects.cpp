@@ -297,7 +297,7 @@ void TireEffects::update(const CarAsset& asset, const CarState& car, float dt, c
         const glm::vec3 offset = ground * glm::vec3(asset.hubs[i].x, car.wheels[i].groundTravel, asset.hubs[i].z);
         glm::vec3 contact = car.position + offset;
         const auto groundPatch = groundContact(course, camp, contact, asset.groundHeight);
-        contact.y = groundPatch.height + (camp ? 0.022f : 0.0f);
+        contact.y = groundPatch.height + (camp ? 0.022f : 0.004f);
         const bool paved = groundPatch.surface == GroundSurface::Asphalt;
         const glm::vec3 hubVelocity = car.velocity + glm::cross(up * car.yawRate, offset);
         const float rollingDust = glm::smoothstep(1.5f, 22.0f, glm::length(hubVelocity));
@@ -404,13 +404,13 @@ void TireEffects::renderContactShadow(const CarAsset& asset, const CarState& car
     glDisable(GL_BLEND);
 }
 
-void TireEffects::renderMarks(const glm::mat4& viewProjection, std::size_t fadeTail, bool groundDepth)
+void TireEffects::renderMarks(const glm::mat4& viewProjection, std::size_t fadeTail)
 {
     if (marks_.empty()) {
         return;
     }
     beginBatch(viewProjection, false);
-    if (!groundDepth) glDisable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
     vertices_.clear();
     const float fadeStep = fadeTail == 0 ? 0.0f : 1.0f / static_cast<float>(fadeTail);
     float fade = fadeTail == 0 ? 1.0f : 0.0f;
@@ -425,7 +425,7 @@ void TireEffects::renderMarks(const glm::mat4& viewProjection, std::size_t fadeT
         vertices_.insert(vertices_.end(), {startLeft, startRight, endRight, startLeft, endRight, endLeft});
     }
     drawBatch(Pass::Marks);
-    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
 }

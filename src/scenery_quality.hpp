@@ -10,8 +10,11 @@ struct GraphicsSettings {
     int renderScale = 2;
     bool bloom = true;
     bool reflections = true;
+    bool pathTracing = false;
+    int pathSampleLevel = 0;
 
     float resolutionScale() const { return std::array{0.67f, 0.85f, 1.0f}[renderScale]; }
+    unsigned pathSamples() const { return 1u << pathSampleLevel; }
 };
 
 struct SceneryQuality {

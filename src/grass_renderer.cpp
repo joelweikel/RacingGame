@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <string>
 
 #include <glm/gtc/type_ptr.hpp>
@@ -16,7 +17,10 @@ layout (location = 0) in vec3 blade;
 layout (location = 1) in vec4 rootHeight;
 layout (location = 2) in vec4 shape;
 layout (location = 3) in vec4 ground;
+layout (location = 4) in vec3 bladeNormal;
 uniform mat4 uViewProjection;
+uniform vec3 uLightDirection;
+uniform vec3 uEye;
 uniform float uWind;
 uniform bool uNight;
 uniform vec4 uJetOrigins[4];
@@ -30,9 +34,11 @@ void main() {
     float height = rootHeight.w;
     float s = sin(shape.y);
     float c = cos(shape.y);
-    vec2 lateral = mat2(c, s, -s, c) * blade.xz * shape.x;
+    mat2 rotation = mat2(c, s, -s, c);
+    vec2 lateral = rotation * blade.xz * shape.x;
     float gust = sin(rootHeight.x * 0.25 + rootHeight.z * 0.19 + uWind);
-    lateral += vec2(0.86, 0.51) * (0.20 + 0.16 * gust) * bend * height * (1.0 - shape.w);
+    float flutter = sin(uWind * 2.7 + shape.y * 9.0 + blade.x * 2.1);
+    lateral += vec2(0.86, 0.51) * (0.19 + 0.14 * gust + 0.032 * flutter) * bend * height * (1.0 - shape.w);
     lateral += ground.xy * bend * height * shape.w * 0.99;
     float rise = tip * height * mix(1.0, 0.075, shape.w);
     for (int i = 0; i < uJetCount; ++i) {
@@ -44,19 +50,28 @@ void main() {
         float blast = (1.0 - smoothstep(spread * 0.13, spread, distanceAcross)) *
                       smoothstep(-0.22, 0.18, distanceAlong) *
                       (1.0 - smoothstep(0.23, 2.1, distanceAlong)) * uJetOrigins[i].w;
-        float flutter = 0.84 + sin(uWind * 21.0 - distanceAlong * 12.0 + shape.y) * 0.16;
-        lateral += jet.xz * blast * bend * height * flutter * 2.0;
+        float jetFlutter = 0.84 + sin(uWind * 21.0 - distanceAlong * 12.0 + shape.y) * 0.16;
+        lateral += jet.xz * blast * bend * height * jetFlutter * 2.0;
         rise *= 1.0 - blast * bend * 0.58;
     }
     vec3 position = rootHeight.xyz + vec3(lateral.x, rise + dot(ground.zw, lateral), lateral.y);
     gl_Position = uViewProjection * vec4(position, 1.0);
 
     float lit = sceneShadow(rootHeight.xyz + vec3(0, 0.2, 0), 0.0015, 0);
-    vec3 green = mix(vec3(0.105, 0.29, 0.069), vec3(0.29, 0.44, 0.115), shape.z);
-    float brightness = (0.54 + 0.56 * tip) * (0.63 + 0.37 * lit);
+    vec2 lateralNormal = rotation * bladeNormal.xz;
+    vec3 normal = normalize(vec3(lateralNormal.x, bladeNormal.y, lateralNormal.y));
+    float incidence = abs(dot(normal, uLightDirection));
+    vec3 view = normalize(uEye - position);
+    float backlight = pow(max(dot(-view, uLightDirection), 0.0), 5.0);
+    vec3 green = mix(vec3(0.070, 0.175, 0.044), vec3(0.225, 0.315, 0.073), shape.z);
+    float dryTip = smoothstep(0.59, 0.95, tip) * smoothstep(0.55, 0.94, shape.z);
+    green = mix(green, vec3(0.36, 0.285, 0.102), dryTip * 0.66);
+    float base = mix(0.38, 1.0, smoothstep(0.0, 0.68, tip));
+    vec3 ambient = uNight ? vec3(0.20, 0.29, 0.41) : vec3(0.56, 0.66, 0.69);
+    vec3 sunlight = uNight ? vec3(0.19, 0.28, 0.46) : vec3(0.80, 0.72, 0.47);
+    float direct = lit * (0.20 + 0.47 * incidence + 0.37 * backlight * tip);
     vec3 localLight = vehicleLighting(rootHeight.xyz + vec3(0.0, height * 0.5, 0.0), vec3(0, 1, 0));
-    bladeColor = green * brightness * (uNight ? vec3(0.32, 0.47, 0.64) : vec3(0.84, 0.94, 0.88));
-    bladeColor += green * (0.30 + 0.56 * tip) * localLight;
+    bladeColor = green * base * (ambient + sunlight * direct + localLight * (0.51 + 0.43 * tip));
 }
 )glsl";
 
@@ -68,25 +83,39 @@ void main() {
 }
 )glsl";
 
-std::vector<glm::vec3> grassMesh(int blades, bool detailed)
+struct GrassVertex {
+    glm::vec3 position, normal;
+};
+
+std::vector<GrassVertex> grassMesh(int blades, bool detailed)
 {
-    std::vector<glm::vec3> vertices;
+    std::vector<GrassVertex> vertices;
     for (int i = 0; i < blades; ++i) {
         const float angle = 2.399963f * i;
         const glm::vec3 outward{std::cos(angle), 0.0f, std::sin(angle)};
         const glm::vec3 across{-outward.z, 0.0f, outward.x};
-        const float height = 1.0f - i * 0.093f;
-        const glm::vec3 root = outward * (i == 0 ? 0.05f : 0.26f);
-        const glm::vec3 tip = root + outward * (i == 0 ? 0.31f : 0.79f) + glm::vec3(0, height, 0);
-        const glm::vec3 a = root - across * 0.35f;
-        const glm::vec3 b = root + across * 0.35f;
+        const float height = 1.0f - i * 0.106f;
+        const float lean = i == 0 ? 0.27f : 0.56f + i * 0.13f;
+        const float width = (detailed ? 0.17f : 0.23f) - i * 0.018f;
+        const glm::vec3 root = outward * (i == 0 ? 0.04f : 0.24f);
+        const auto vertex = [&](float t, float edge, float taper) {
+            const auto position = root + outward * (lean * t * t) +
+                across * (edge * width * taper) + glm::vec3(0.0f, height * t, 0.0f);
+            const auto normal = glm::normalize(outward + across * (edge * 0.27f) - glm::vec3(0, lean * t, 0));
+            return GrassVertex{position, normal};
+        };
+        const auto left = vertex(0.0f, -1.0f, 0.65f);
+        const auto right = vertex(0.0f, 1.0f, 0.65f);
+        const auto tip = vertex(1.0f, 0.0f, 0.0f);
         if (detailed) {
-            const glm::vec3 middle = root + outward * 0.23f + glm::vec3(0, height * 0.56f, 0);
-            const glm::vec3 c = middle + across * 0.23f;
-            const glm::vec3 d = middle - across * 0.23f;
-            vertices.insert(vertices.end(), {a, b, c, a, c, d, d, c, tip});
+            const auto midLeft = vertex(0.35f, -1.0f, 1.0f);
+            const auto midRight = vertex(0.35f, 1.0f, 1.0f);
+            const auto upperLeft = vertex(0.72f, -1.0f, 0.58f);
+            const auto upperRight = vertex(0.72f, 1.0f, 0.58f);
+            vertices.insert(vertices.end(), {left, right, midRight, left, midRight, midLeft,
+                midLeft, midRight, upperRight, midLeft, upperRight, upperLeft, upperLeft, upperRight, tip});
         } else {
-            vertices.insert(vertices.end(), {a, b, tip});
+            vertices.insert(vertices.end(), {left, right, tip});
         }
     }
     return vertices;
@@ -104,6 +133,8 @@ GrassRenderer::GrassRenderer(const SceneryQuality& quality) : quality_(quality)
     const std::string vertex = std::string(shadowSamplingGlsl) + vehicleLightingGlsl + grassVertex;
     program_ = createShaderProgram(vertex.c_str(), grassFragment);
     viewProjection_ = glGetUniformLocation(program_, "uViewProjection");
+    lightDirection_ = glGetUniformLocation(program_, "uLightDirection");
+    eye_ = glGetUniformLocation(program_, "uEye");
     wind_ = glGetUniformLocation(program_, "uWind");
     night_ = glGetUniformLocation(program_, "uNight");
     jetOrigins_ = glGetUniformLocation(program_, "uJetOrigins[0]");
@@ -121,9 +152,12 @@ GrassRenderer::GrassRenderer(const SceneryQuality& quality) : quality_(quality)
         glGenBuffers(1, &batch.instances);
         glBindVertexArray(batch.array);
         glBindBuffer(GL_ARRAY_BUFFER, batch.vertices);
-        glBufferData(GL_ARRAY_BUFFER, mesh.size() * sizeof(glm::vec3), mesh.data(), GL_STATIC_DRAW);
-        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(glm::vec3), nullptr);
+        glBufferData(GL_ARRAY_BUFFER, mesh.size() * sizeof(GrassVertex), mesh.data(), GL_STATIC_DRAW);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(GrassVertex), nullptr);
         glEnableVertexAttribArray(0);
+        glVertexAttribPointer(4, 3, GL_FLOAT, GL_FALSE, sizeof(GrassVertex),
+                              reinterpret_cast<const void*>(offsetof(GrassVertex, normal)));
+        glEnableVertexAttribArray(4);
         glBindBuffer(GL_ARRAY_BUFFER, batch.instances);
         for (GLuint attr = 1; attr <= 3; ++attr) {
             glVertexAttribPointer(attr, 4, GL_FLOAT, GL_FALSE, sizeof(Instance),
@@ -217,13 +251,16 @@ void GrassRenderer::update(const CampWorld& world, const glm::vec3& player)
 }
 
 void GrassRenderer::draw(const glm::mat4& viewProjection, const SceneShadows& shadows,
-                         const VehicleLights& lights, glm::dvec2 origin, float time, bool night, const std::vector<CarAsset::Exhaust>& outlets,
+                         const VehicleLights& lights, const glm::vec3& lightDirection, const glm::vec3& eye,
+                         glm::dvec2 origin, float time, bool night, const std::vector<CarAsset::Exhaust>& outlets,
                          const glm::mat4& body, float exhaustFlow) const
 {
     glUseProgram(program_);
     shadows_.bind(shadows);
     vehicleLights_.bind(lights);
     glUniformMatrix4fv(viewProjection_, 1, GL_FALSE, glm::value_ptr(viewProjection));
+    glUniform3fv(lightDirection_, 1, glm::value_ptr(lightDirection));
+    glUniform3fv(eye_, 1, glm::value_ptr(eye));
     constexpr double tau = 6.283185307179586;
     glUniform1f(wind_, static_cast<float>(std::remainder(origin.x * 0.25 + origin.y * 0.19 + time * 1.56, tau)));
     glUniform1i(night_, night);

@@ -2,6 +2,9 @@
 #include "camp.hpp"
 #include "hud.hpp"
 #include "menu.hpp"
+#ifdef RACING_DXR
+#include "path_tracing.hpp"
+#endif
 
 #ifdef __EMSCRIPTEN__
 #include <GLFW/emscripten_glfw3.h>
@@ -9,8 +12,10 @@
 #endif
 
 #include <algorithm>
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -400,6 +405,22 @@ void smokeTest(const CarAsset& asset, Renderer& renderer, TireEffects& effects, 
         throw std::runtime_error("Smoke or skid mark lifetime check failed");
     }
     const auto withMarks = capture(slide, effectView, false);
+    glm::mat4 markView(0.0f);
+    markView[0][0] = markView[2][1] = 1.0f / 15.0f;
+    markView[3] = {-slide.position.x / 15.0f, -slide.position.z / 15.0f, 0.0f, 1.0f};
+    const std::array<float, 4> background{1, 1, 1, 1};
+    const auto testMarkDepth = [&](float depth) {
+        glClearBufferfv(GL_COLOR, 0, background.data());
+        glClearBufferfv(GL_DEPTH, 0, &depth);
+        effects.renderMarks(markView);
+        return readFrame();
+    };
+    const auto hiddenMarks = testMarkDepth(0.0f);
+    const auto visibleMarks = testMarkDepth(1.0f);
+    if (hiddenMarks == visibleMarks || !std::all_of(hiddenMarks.begin(), hiddenMarks.end(),
+                                                  [](std::uint8_t channel) { return channel == 255; })) {
+        throw std::runtime_error("Tire marks did not respect scene depth");
+    }
     effects.clear();
     const auto withoutEffects = capture(slide, effectView, false);
     if (glGetError() != GL_NO_ERROR || withSmoke == withMarks || withMarks == withoutEffects) {
@@ -936,6 +957,113 @@ void smokeTestCamp(const CarAsset& asset, Renderer& renderer, TireEffects& effec
 
 using Window = std::unique_ptr<GLFWwindow, decltype(&glfwDestroyWindow)>;
 
+#ifdef RACING_DXR
+void smokeTestPathTracing(const CarAsset& asset, const std::filesystem::path& assets)
+{
+    Renderer renderer(asset, assets);
+    TireEffects effects;
+    CampWorld camp;
+    CarState car;
+    ChaseCamera camera;
+    GraphicsSettings settings;
+    settings.bloom = false;
+
+    const auto draw = [&](const SceneView& scene, bool night, int width, int height) {
+        renderer.setGraphics(settings);
+        renderer.render(asset, car, camera, effects, width, height, night, scene);
+        if (renderer.pathTracingActive() != settings.pathTracing || glGetError() != GL_NO_ERROR) {
+            throw std::runtime_error("The requested path tracing mode failed to render");
+        }
+    };
+    const auto capture = [&](const SceneView& scene, bool night) {
+        constexpr int width = 640, height = 360;
+        draw(scene, night, width, height);
+        std::vector<unsigned char> pixels(4 * width * height);
+        glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+        return pixels;
+    };
+
+    for (const auto course : {Course::TestGrid, Course::DustlineOval, Course::DerelictCamp}) {
+        SceneView scene;
+        scene.course = course;
+        car = {};
+        if (course == Course::DerelictCamp) {
+            scene.camp = &camp;
+            car.position = camp.spawn();
+            car.heading = camp.spawnHeading();
+            placeOnCampSurface(car, asset, camp);
+        }
+        settings.pathTracing = false;
+        const auto raster = capture(scene, false);
+        settings.pathTracing = true;
+        const auto traced = capture(scene, false);
+        const auto night = capture(scene, true);
+        int changed = 0;
+        std::uint64_t daylight = 0, nightLight = 0;
+        for (std::size_t i = 0; i < traced.size(); i += 4) {
+            if (std::abs(int(traced[i]) - int(raster[i])) + std::abs(int(traced[i + 1]) - int(raster[i + 1])) +
+                std::abs(int(traced[i + 2]) - int(raster[i + 2])) > 12) ++changed;
+            daylight += traced[i] + traced[i + 1] + traced[i + 2];
+            nightLight += night[i] + night[i + 1] + night[i + 2];
+        }
+        if (changed < 3000) throw std::runtime_error("DXR output did not reach the game framebuffer");
+        if (daylight <= nightLight * 1.2 || nightLight < traced.size() * 8) {
+            throw std::runtime_error("DXR day/night framebuffer lighting is out of range");
+        }
+        camera.yaw += 0.2f;
+        car.steering = 0.35f;
+        car.position += forward(car.heading) * 0.8f;
+        if (scene.camp) placeOnCampSurface(car, asset, camp);
+        for (auto& wheel : car.wheels) wheel.angle += 0.8f;
+        draw(scene, true, 640, 360);
+        draw(scene, false, 640, 360);
+        draw(scene, true, 800, 450);
+    }
+    SceneView garage;
+    garage.menu = garage.garage = true;
+    car = {};
+    car.setup.paint = {230, 48, 36};
+    car.setup.wing = true;
+    settings.pathSampleLevel = 1;
+    const auto firstPreview = capture(garage, false);
+    const auto secondPreview = capture(garage, false);
+    settings.pathSampleLevel = 2;
+    for (int i = 0; i < 28; ++i) draw(garage, false, 640, 360);
+    const auto settledPreview = capture(garage, false);
+    const auto nextPreview = capture(garage, false);
+    const auto frameChange = [](const auto& a, const auto& b) {
+        std::uint64_t change = 0;
+        for (std::size_t i = 0; i < a.size(); ++i) change += std::abs(int(a[i]) - int(b[i]));
+        return change;
+    };
+    car.setup.paint = {28, 75, 230};
+    const auto repainted = capture(garage, false);
+    if (frameChange(settledPreview, nextPreview) >= frameChange(firstPreview, secondPreview) ||
+        frameChange(nextPreview, repainted) < 10000) {
+        throw std::runtime_error("DXR preview did not converge or refresh after repainting");
+    }
+    std::cout << "DXR framebuffer, motion, resize, day/night and progressive garage checks passed.\n";
+
+    for (const auto size : {glm::ivec2{1920, 1080}, glm::ivec2{2560, 1440}}) {
+        for (const int level : {-1, 0, 1, 2}) {
+            settings.pathTracing = level >= 0;
+            settings.pathSampleLevel = std::max(level, 0);
+            for (int i = 0; i < 3; ++i) draw({}, false, size.x, size.y);
+            glFinish();
+            constexpr int frames = 12;
+            const double start = glfwGetTime();
+            for (int i = 0; i < frames; ++i) draw({}, false, size.x, size.y);
+            glFinish();
+            const double milliseconds = (glfwGetTime() - start) * 1000.0 / frames;
+            std::cout << size.x << 'x' << size.y;
+            if (settings.pathTracing) std::cout << " DXR " << settings.pathSamples() << " spp ";
+            else std::cout << " raster ";
+            std::cout << milliseconds << " ms/frame\n";
+        }
+    }
+}
+#endif
+
 class Game {
 public:
     Game(Window gameWindow, const std::filesystem::path& assetDirectory, CarAsset initialAsset)
@@ -1021,8 +1149,12 @@ public:
         audio.update(model, car, driving);
 
         ChaseCamera orbit;
-        orbit.yaw = 2.34f + 0.34f * std::sin(menu.time() * 0.66f);
-        orbit.pitch = -0.065f + 0.04f * std::sin(menu.time() * 0.81f);
+        float orbitTime = menu.time();
+#ifdef RACING_DXR
+        if (menu.graphics().pathTracing && PathTracer::available()) orbitTime = 0.0f;
+#endif
+        orbit.yaw = 2.34f + 0.34f * std::sin(orbitTime * 0.66f);
+        orbit.pitch = -0.065f + 0.04f * std::sin(orbitTime * 0.81f);
         if (menu.screen() == Screen::Garage) orbit = menu.garageCamera();
         if (view.titleDrift) {
             titleDrift.update(asset, dt);
@@ -1103,7 +1235,7 @@ private:
     double accumulator = 0.0;
 };
 
-void run(const std::filesystem::path& assets, CarModel model, bool smoke, bool campTest)
+void run(const std::filesystem::path& assets, CarModel model, bool smoke, bool campTest, bool pathTest)
 {
     CarAsset asset = loadGameCar(assets, model);
 #ifdef __EMSCRIPTEN__
@@ -1116,9 +1248,10 @@ void run(const std::filesystem::path& assets, CarModel model, bool smoke, bool c
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
 #endif
-    glfwWindowHint(GLFW_VISIBLE, smoke ? GLFW_FALSE : GLFW_TRUE);
+    glfwWindowHint(GLFW_VISIBLE, smoke || pathTest ? GLFW_FALSE : GLFW_TRUE);
 
-    Window window(glfwCreateWindow(1280, 720, gameTitle, nullptr, nullptr), glfwDestroyWindow);
+    Window window(glfwCreateWindow(pathTest ? 2560 : 1280, pathTest ? 1440 : 720, gameTitle, nullptr, nullptr),
+                  glfwDestroyWindow);
     if (!window) {
         throw std::runtime_error("Could not create the graphics window");
     }
@@ -1127,8 +1260,17 @@ void run(const std::filesystem::path& assets, CarModel model, bool smoke, bool c
     if (!gladLoadGL(glfwGetProcAddress) || !GLAD_GL_VERSION_3_3) {
         throw std::runtime_error("Could not load OpenGL 3.3");
     }
-    glfwSwapInterval(smoke ? 0 : 1);
+    glfwSwapInterval(smoke || pathTest ? 0 : 1);
 #endif
+
+    if (pathTest) {
+#ifdef RACING_DXR
+        smokeTestPathTracing(asset, assets);
+        return;
+#else
+        throw std::runtime_error("This build does not include DXR path tracing");
+#endif
+    }
 
     if (smoke) {
         Renderer renderer(asset, assets);
@@ -1198,12 +1340,15 @@ int main(int argc, char** argv)
     int result = 0;
     bool smoke = false;
     bool campTest = false;
+    bool pathTest = false;
     try {
         CarModel model = CarModel::SlimRider;
         for (int i = 1; i < argc; ++i) {
             const std::string_view argument(argv[i]);
             if (argument == "--smoke-test") {
                 smoke = true;
+            } else if (argument == "--path-tracing-smoke") {
+                pathTest = true;
             } else if (argument == "--camp") {
                 campTest = true;
             } else if (argument == "--gale") {
@@ -1215,10 +1360,10 @@ int main(int argc, char** argv)
             }
         }
 #ifdef __EMSCRIPTEN__
-        run("/assets", model, smoke, campTest);
+        run("/assets", model, smoke, campTest, pathTest);
 #else
         const std::filesystem::path executable = std::filesystem::absolute(argv[0]);
-        run(executable.parent_path() / "assets", model, smoke, campTest);
+        run(executable.parent_path() / "assets", model, smoke, campTest, pathTest);
 #endif
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

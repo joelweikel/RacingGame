@@ -19,7 +19,7 @@ public:
     void clear();
     void shiftOrigin(const glm::vec3& shift);
     void renderContactShadow(const CarAsset& asset, const CarState& car, const glm::mat4& viewProjection);
-    void renderMarks(const glm::mat4& viewProjection, std::size_t fadeTail = 0, bool groundDepth = false);
+    void renderMarks(const glm::mat4& viewProjection, std::size_t fadeTail = 0);
     void renderSmoke(const glm::mat4& viewProjection, const glm::mat4& view, const glm::vec3& eye, bool night);
     glm::vec4 renderJet(const CarAsset& asset, const CarState& car, const glm::mat4& body,
                        const glm::mat4& viewProjection, const glm::vec3& eye, bool night);

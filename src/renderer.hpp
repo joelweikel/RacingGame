@@ -10,6 +10,10 @@
 
 #include "graphics.hpp"
 
+#ifdef RACING_DXR
+class PathTracer;
+#endif
+
 struct ChaseCamera {
     float yaw = 0.0f;
     float pitch = 0.0f;
@@ -43,6 +47,9 @@ public:
     Renderer& operator=(const Renderer&) = delete;
 
     void setGraphics(const GraphicsSettings& graphics);
+#ifdef RACING_DXR
+    bool pathTracingActive() const { return pathTracingActive_; }
+#endif
     void render(const CarAsset& asset, const CarState& car, const ChaseCamera& camera,
                 TireEffects& effects, int width, int height, bool night = false, const SceneView& scene = {});
 
@@ -66,6 +73,9 @@ private:
         GLuint texture() const { return texture_; }
         float alphaCutoff() const { return alphaCutoff_; }
         float alphaFactor() const { return alphaFactor_; }
+#ifdef RACING_DXR
+        const std::shared_ptr<const MeshPart>& pathMesh() const { return pathMesh_; }
+#endif
 
     private:
         GLuint vertexArray_ = 0;
@@ -78,6 +88,9 @@ private:
         CarPart carPart_ = CarPart::Always;
         float alphaCutoff_ = -1.0f;
         float alphaFactor_ = 1.0f;
+#ifdef RACING_DXR
+        std::shared_ptr<const MeshPart> pathMesh_;
+#endif
     };
 
     void draw(const MeshBuffer& mesh, const glm::mat4& model, bool night, bool braking,
@@ -90,6 +103,10 @@ private:
     std::filesystem::path assets_;
     std::unique_ptr<CampRender> camp_;
     GraphicsSettings graphics_;
+#ifdef RACING_DXR
+    std::shared_ptr<PathTracer> pathTracer_;
+    bool pathTracingActive_ = false;
+#endif
     SceneryQuality quality_;
     std::unique_ptr<SunShadow> shadow_;
     PostProcess post_;
@@ -103,13 +120,14 @@ private:
     GLint alphaMask_ = -1;
     GLint viewProjection_ = -1;
     GLint color_ = -1;
-    GLint paint_ = -1;
     GLint receivesVehicleLights_ = -1;
     GLint sceneReflections_ = -1;
     GLint reflectionLogRange_ = -1;
     VehicleLightUniforms vehicleLights_;
     GLint groundHeight_ = -1;
     GLint surface_ = -1;
+    GLint clearcoatRoughness_ = -1;
+    GLint thinLens_ = -1;
     GLint emissive_ = -1;
     GLint lensTint_ = -1;
     GLint eye_ = -1;

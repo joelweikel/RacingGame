@@ -1,4 +1,7 @@
 #include "menu.hpp"
+#ifdef RACING_DXR
+#include "path_tracing.hpp"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -48,12 +51,19 @@ constexpr UiBox settingsPanel{72, 211, 1128, 465};
 constexpr std::array settingsTabs{"Controls", "Graphics", "Credits"};
 constexpr std::array qualityLabels{"Automatic", "Low", "Medium", "High"};
 constexpr std::array scaleLabels{"67%", "85%", "100%"};
+#ifdef RACING_DXR
+constexpr int graphicsRows = 6;
+#else
 constexpr int graphicsRows = 5;
+#endif
 constexpr int bindingRows = (actionCount + 1) / 2;
 
 UiBox settingsTabBox(int i) { return {72.0f + i * 166.0f, 152, 156, 41}; }
 UiBox bindingBox(int i) { return {96.0f + (i / bindingRows) * 552.0f, 278.0f + (i % bindingRows) * 38.0f, 528, 35}; }
-UiBox graphicsBox(int i) { return {96, 231.0f + i * 76.0f, 1080, 66}; }
+UiBox graphicsBox(int i)
+{
+    return {96, 231.0f + i * (graphicsRows == 6 ? 64.0f : 76.0f), 1080, graphicsRows == 6 ? 60.0f : 66.0f};
+}
 UiBox creditBox(int i) { return {96, 240.0f + i * 55.0f, 324, 44}; }
 constexpr UiBox goButton{842, 560, 358, 70};
 constexpr std::array courses{Course::TestGrid, Course::DustlineOval, Course::DerelictCamp};
@@ -467,6 +477,10 @@ Menu::Menu(CarModel initialModel, const std::filesystem::path& assets)
         graphics_ = {static_cast<QualityLevel>(preset), static_cast<QualityLevel>(lod), scale, bloom};
         bool reflections = true;
         if (graphicsFile >> reflections) graphics_.reflections = reflections;
+        bool pathTracing = false;
+        if (graphicsFile >> pathTracing) graphics_.pathTracing = pathTracing;
+        int samples = 0;
+        if (graphicsFile >> samples && samples >= 0 && samples <= 2) graphics_.pathSampleLevel = samples;
     }
     for (std::size_t i = 0; i < setups_.size(); ++i) {
         CarSetup loaded;
@@ -487,7 +501,8 @@ void Menu::saveGraphics() const
 {
     std::ostringstream values;
     values << static_cast<int>(graphics_.preset) << ' ' << static_cast<int>(graphics_.lod) << ' '
-           << graphics_.renderScale << ' ' << graphics_.bloom << ' ' << graphics_.reflections;
+           << graphics_.renderScale << ' ' << graphics_.bloom << ' ' << graphics_.reflections << ' '
+           << graphics_.pathTracing << ' ' << graphics_.pathSampleLevel;
 #ifdef __EMSCRIPTEN__
     writeGraphicsPreferences(values.str().c_str());
 #else
@@ -765,8 +780,14 @@ void Menu::updateSettings(Controls& controls, glm::vec2 cursor)
             graphics_.renderScale = cycle(graphics_.renderScale, step, scaleLabels.size());
         } else if (focus_ == 3) {
             graphics_.bloom = !graphics_.bloom;
-        } else {
+        } else if (focus_ == 4) {
             graphics_.reflections = !graphics_.reflections;
+#ifdef RACING_DXR
+        } else if (PathTracer::available()) {
+            const int mode = cycle(graphics_.pathTracing ? graphics_.pathSampleLevel + 1 : 0, step, 4);
+            graphics_.pathTracing = mode != 0;
+            graphics_.pathSampleLevel = std::max(0, mode - 1);
+#endif
         }
         saveGraphics();
         return;
@@ -826,22 +847,32 @@ void Menu::drawSettings(UiDraw& ui, const Controls& controls) const
             ui.text("Hold Accelerate + Reverse to stage. Release Reverse to launch.", {653, 630}, 20, muted);
         }
     } else if (settingsTab_ == SettingsTab::Graphics) {
-        constexpr std::array titles{"Graphics preset", "Scenery LOD", "Render scale", "Bloom", "Track reflections"};
+        constexpr std::array titles{"Graphics preset", "Scenery LOD", "Render scale", "Bloom", "Track reflections",
+                                    "Path tracing"};
         constexpr std::array details{"Sets shadow quality, fog detail, and default scenery levels.",
             "Controls tree detail, grass density, and draw distance in Derelict Camp.",
             "Changes 3D resolution. Menus and HUD stay sharp.", "Adds a glow around bright lights.",
-            "Reflects nearby track scenery in the car's clear coat."};
+            "Reflects nearby track scenery in the car's clear coat in raster mode.",
+            "More samples per pixel reduce noise and cost more GPU time."};
+#ifdef RACING_DXR
+        constexpr std::array sampleLabels{"1 sample", "2 samples", "4 samples"};
+        const char* pathTracing = PathTracer::available()
+            ? (graphics_.pathTracing ? sampleLabels[graphics_.pathSampleLevel] : "Off") : "Unavailable";
+#else
+        const char* pathTracing = "Unavailable";
+#endif
         const std::array values{qualityLabels[static_cast<int>(graphics_.preset)],
             graphics_.lod == QualityLevel::Automatic ? "Match preset" : qualityLabels[static_cast<int>(graphics_.lod)],
-            scaleLabels[graphics_.renderScale], graphics_.bloom ? "On" : "Off", graphics_.reflections ? "On" : "Off"};
+            scaleLabels[graphics_.renderScale], graphics_.bloom ? "On" : "Off", graphics_.reflections ? "On" : "Off",
+            pathTracing};
         for (int i = 0; i < graphicsRows; ++i) {
             const auto row = graphicsBox(i);
             drawRow(row, focus_ == i);
-            ui.text(titles[i], {row.x + 20, row.y + 9}, 31, white, italic);
-            ui.text(details[i], {row.x + 21, row.y + 42}, 18, muted);
-            stamp(ui, "<", {908, row.y + 13, 39, 39}, false);
+            ui.text(titles[i], {row.x + 20, row.y + row.h - 57}, 31, white, italic);
+            ui.text(details[i], {row.x + 21, row.y + row.h - 24}, 18, muted);
+            stamp(ui, "<", {908, row.y + (row.h - 39) * 0.5f, 39, 39}, false);
             centered(ui, values[i], {1036, row.y + row.h * 0.5f}, 22, pale);
-            stamp(ui, ">", {1126, row.y + 13, 39, 39}, false);
+            stamp(ui, ">", {1126, row.y + (row.h - 39) * 0.5f, 39, 39}, false);
         }
         stamp(ui, "Reset defaults", defaultsButton, focus_ == graphicsRows);
         ui.text("Changes apply immediately", {284, 630}, 21, muted);

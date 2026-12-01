@@ -37,10 +37,12 @@ struct Surface {
     float metallic = 0.0f;
     float roughness = 0.65f;
     float clearcoat = 0.0f;
+    float clearcoatRoughness = 0.17f;
     float opacity = 1.0f;
     float lensTint = 0.28f;
     LightControl lightControl = LightControl::Always;
     bool paint = false;
+    bool thinLens = false;
 };
 
 struct MeshPart {

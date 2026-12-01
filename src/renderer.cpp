@@ -9,6 +9,9 @@
 #include "grass_renderer.hpp"
 #include "shader.hpp"
 #include "shadow_sampling.hpp"
+#ifdef RACING_DXR
+#include "path_tracing.hpp"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -32,6 +35,15 @@ constexpr float pi = 3.14159265f;
 const glm::vec3 sunDirection = glm::normalize(glm::vec3(0.981f, 0.125f, 0.15f));
 const glm::vec3 moonDirection = glm::normalize(glm::vec3(0.91f, 0.30f, 0.22f));
 const glm::vec3 campSunDirection = glm::normalize(glm::vec3(0.83f, 0.40f, 0.27f));
+
+glm::vec3 surfaceEmission(const Surface& surface, bool night, bool braking)
+{
+    const bool headlamp = surface.lightControl == LightControl::Headlamp;
+    const bool emitting = headlamp || surface.lightControl == LightControl::Always ||
+                          (surface.lightControl == LightControl::Night && night) ||
+                          (surface.lightControl == LightControl::Brake && braking);
+    return emitting ? surface.emission * (headlamp && night ? 1.65f : 1.0f) : glm::vec3(0.0f);
+}
 
 constexpr const char* vertexShader = R"glsl(
 layout (location = 0) in vec3 position;
@@ -109,6 +121,8 @@ in vec2 textureUV;
 uniform vec3 uColor;
 uniform vec3 uEye;
 uniform vec4 uSurface;
+uniform float uClearcoatRoughness;
+uniform bool uThinLens;
 uniform vec3 uEmissive;
 uniform float uLensTint;
 uniform bool uGroundPass;
@@ -119,7 +133,6 @@ uniform sampler2D uBaseColor;
 uniform bool uTextured;
 uniform vec2 uAlphaMask;
 uniform bool uCampGround;
-uniform bool uPaint;
 uniform float uGroundHeight;
 uniform bool uReceivesVehicleLights;
 uniform bool uSceneReflections;
@@ -259,6 +272,12 @@ void main() {
     float direct = sunlight(normal);
     float reflectedSun = pow(max(dot(reflection, uSunDirection), 0.0), mix(160.0, 12.0, roughness));
     environment += vec3(1.4, 1.15, 0.82) * direct * reflectedSun * (1.0 - roughness * 0.64);
+    if (uThinLens) {
+        float reflectance = 0.037 + 0.14 * fresnel;
+        vec3 lensReflection = uMenuLight ? paintEnvironment(reflection) : environment;
+        pixelColor = vec4(mix(lensReflection, uColor * lensReflection, 0.12), reflectance);
+        return;
+    }
     if (opacity < 1.0) {
         vec3 glass = mix(environment, uColor * (uNight ? 0.23 : 1.0), uLensTint);
         pixelColor = vec4(glass, clamp(opacity * 0.65 + fresnel * 0.40, 0.0, 1.0));
@@ -280,24 +299,23 @@ void main() {
     if (uNight && uCourse == 2) diffuse *= vec3(0.71, 0.84, 1.04);
     vec3 specular = mix(mix(vec3(0.045), albedo, metallic), vec3(1.0), fresnel * 0.72);
     vec3 shaded = diffuse + environment * specular;
-    float coatSun = pow(max(dot(reflection, uSunDirection), 0.0), 170.0);
-    if (uPaint) {
-        float coatFresnel = 0.04 + 0.96 * fresnel;
-        vec3 coat = paintEnvironment(reflection);
+    if (clearcoat > 0.0) {
+        float coatGloss = 4.0 / max(uClearcoatRoughness * uClearcoatRoughness, 0.0055);
+        float coatFresnel = 0.057 + 0.943 * fresnel;
+        vec3 coat = mix(paintEnvironment(reflection), averageSky, uClearcoatRoughness * 0.35);
         if (!uMenuLight) {
             if (uSceneReflections) {
                 vec4 local = sceneReflection(normal, reflection);
                 coat = mix(coat, local.rgb, local.a * 0.86);
             }
             float lightAngle = max(dot(normal, uSunDirection), 0.0);
-            float sunShoulder = pow(max(dot(reflection, uSunDirection), 0.0), 36.0);
+            float coatSun = pow(max(dot(reflection, uSunDirection), 0.0), coatGloss);
+            float sunShoulder = pow(max(dot(reflection, uSunDirection), 0.0), 0.17 * coatGloss);
             vec3 sunColor = uNight ? vec3(0.26, 0.36, 0.60) : vec3(1.0, 0.87, 0.69);
-            coat += direct * lightAngle * sunColor * (0.68 * sunShoulder + 11.0 * coatSun);
+            coat += direct * lightAngle * sunColor * (0.65 * sunShoulder + 10.0 * coatSun);
         }
-        shaded = shaded * (1.0 - clearcoat * coatFresnel) + coat * clearcoat * coatFresnel;
-    } else {
-        shaded += skyRadiance(reflection) * clearcoat * (0.085 + 0.18 * fresnel);
-        shaded += clearcoat * direct * coatSun * vec3(1.85, 1.55, 1.18);
+        float transmission = 1.0 - clearcoat * coatFresnel;
+        shaded = shaded * transmission * transmission + coat * clearcoat * coatFresnel;
     }
     if (uReceivesVehicleLights) shaded += albedo * vehicleLighting(worldPosition, normal);
     shaded += uEmissive;
@@ -504,6 +522,9 @@ Renderer::MeshBuffer::MeshBuffer(const MeshPart& part)
       mirrorAcrossBody_(part.mirrorAcrossBody), carPart_(part.carPart),
       alphaCutoff_(part.alphaCutoff), alphaFactor_(part.alphaFactor)
 {
+#ifdef RACING_DXR
+    if (PathTracer::available()) pathMesh_ = std::make_shared<MeshPart>(part);
+#endif
     glGenVertexArrays(1, &vertexArray_);
     glGenBuffers(1, &vertexBuffer_);
     glGenBuffers(1, &indexBuffer_);
@@ -540,6 +561,9 @@ Renderer::MeshBuffer::MeshBuffer(MeshBuffer&& other) noexcept
       texture_(std::exchange(other.texture_, 0)), indexCount_(other.indexCount_), surface_(other.surface_),
       mirrorAcrossBody_(other.mirrorAcrossBody_), carPart_(other.carPart_),
       alphaCutoff_(other.alphaCutoff_), alphaFactor_(other.alphaFactor_)
+#ifdef RACING_DXR
+      , pathMesh_(std::move(other.pathMesh_))
+#endif
 {
 }
 
@@ -734,6 +758,29 @@ public:
     const GrassRenderer& grass() const { return grass_; }
     SunShadow* distantShadow() const { return distantShadow_.get(); }
 
+#ifdef RACING_DXR
+    template<class Draw>
+    void traceGeometry(const CampWorld& world, Draw draw) const
+    {
+        const glm::mat4 identity(1.0f);
+        for (const auto& entry : chunks_) {
+            const auto& chunk = entry.second;
+            const auto transform = glm::translate(identity, world.localOrigin(chunk.origin));
+            for (const auto& surface : chunk.surfaces) draw(surface, transform, 2u);
+        }
+        const auto drawInstances = [&](const MeshBuffer& mesh, std::size_t batch) {
+            for (const auto& instance : instances_[batch]) {
+                const auto transform = glm::scale(glm::translate(identity, instance.center), instance.size);
+                draw(mesh, transform, 0u);
+            }
+        };
+        for (std::size_t i = 0; i < propCount; ++i) drawInstances(meshes_[i], i);
+        for (std::size_t lod = 0; lod < lodMeshes_.size(); ++lod) {
+            for (const auto& mesh : lodMeshes_[lod]) drawInstances(mesh, propCount + lod);
+        }
+    }
+#endif
+
     template<class Draw>
     void drawSurfaces(const CampWorld& world, const glm::mat4& clip, Draw draw) const
     {
@@ -854,7 +901,6 @@ Renderer::Renderer(const CarAsset& asset, const std::filesystem::path& assets)
     campGround_ = glGetUniformLocation(program_, "uCampGround");
     viewProjection_ = glGetUniformLocation(program_, "uViewProjection");
     color_ = glGetUniformLocation(program_, "uColor");
-    paint_ = glGetUniformLocation(program_, "uPaint");
     receivesVehicleLights_ = glGetUniformLocation(program_, "uReceivesVehicleLights");
     sceneReflections_ = glGetUniformLocation(program_, "uSceneReflections");
     reflectionLogRange_ = glGetUniformLocation(program_, "uReflectionLogRange");
@@ -863,6 +909,8 @@ Renderer::Renderer(const CarAsset& asset, const std::filesystem::path& assets)
     surface_ = glGetUniformLocation(program_, "uSurface");
     emissive_ = glGetUniformLocation(program_, "uEmissive");
     lensTint_ = glGetUniformLocation(program_, "uLensTint");
+    clearcoatRoughness_ = glGetUniformLocation(program_, "uClearcoatRoughness");
+    thinLens_ = glGetUniformLocation(program_, "uThinLens");
     eye_ = glGetUniformLocation(program_, "uEye");
     groundPass_ = glGetUniformLocation(program_, "uGroundPass");
     course_ = glGetUniformLocation(program_, "uCourse");
@@ -896,15 +944,12 @@ void Renderer::draw(const MeshBuffer& mesh, const glm::mat4& model, bool night, 
     glActiveTexture(GL_TEXTURE0);
     glUniformMatrix4fv(model_, 1, GL_FALSE, glm::value_ptr(model));
     const Surface& surface = mesh.surface();
-    const bool headlamp = surface.lightControl == LightControl::Headlamp;
-    const bool emitting = headlamp || surface.lightControl == LightControl::Always ||
-                          (surface.lightControl == LightControl::Night && night) ||
-                          (surface.lightControl == LightControl::Brake && braking);
-    const glm::vec3 emission = emitting ? surface.emission * (headlamp && night ? 1.65f : 1.0f) : glm::vec3(0.0f);
+    const glm::vec3 emission = surfaceEmission(surface, night, braking);
     glUniform3fv(color_, 1, glm::value_ptr(surface.paint && paint ? *paint : surface.color));
-    glUniform1i(paint_, surface.paint);
     glUniform3fv(emissive_, 1, glm::value_ptr(emission));
     glUniform1f(lensTint_, surface.lensTint);
+    glUniform1f(clearcoatRoughness_, surface.clearcoatRoughness);
+    glUniform1i(thinLens_, surface.thinLens);
     glUniform4f(surface_, surface.metallic, surface.roughness, surface.clearcoat, surface.opacity);
     if (instances != 0) mesh.drawInstances(instances, count);
     else mesh.draw();
@@ -1017,6 +1062,49 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
             }
         }
     };
+
+    const glm::vec3 srgb = glm::vec3(glm::max(car.setup.paint, glm::ivec3(0))) / 255.0f;
+    const glm::vec3 linearPaint = glm::mix(srgb / 12.92f, glm::pow((srgb + 0.055f) / 1.055f, glm::vec3(2.4f)),
+                                          glm::greaterThan(srgb, glm::vec3(0.04045f)));
+    const glm::vec3* paint = car.setup.paint.x >= 0 ? &linearPaint : nullptr;
+    bool traced = false;
+#ifdef RACING_DXR
+    if (graphics_.pathTracing && (!scene.menu || (scene.showCar && !scene.titleDrift))) {
+        if (!pathTracer_) pathTracer_ = PathTracer::acquire();
+        if (pathTracer_) {
+            std::vector<PathInstance> instances;
+            const auto add = [&](const MeshBuffer& part, const glm::mat4& transform, unsigned kind, unsigned movingSlot = 0) {
+                if (!part.pathMesh()) return;
+                const auto& surface = part.surface();
+                instances.push_back({&part.pathMesh(), transform,
+                    surface.paint && paint ? *paint : surface.color, surfaceEmission(surface, night, car.brakeLights),
+                    kind, movingSlot});
+            };
+            for (const auto& part : body_) {
+                if (!car.setup.shows(part.carPart())) continue;
+                add(part, bodyModel, 0, 1);
+                if (part.mirrorAcrossBody()) add(part, mirrored, 0, 2);
+            }
+            for (unsigned i = 0; i < wheelModels.size(); ++i) {
+                for (const auto& part : wheel_) add(part, wheelModels[i], 0, i + 1);
+                for (const auto& part : caliper_) add(part, caliperModels[i], 0, i + 1);
+            }
+            if (camp) camp_->traceGeometry(*camp, add);
+            else if (!scene.menu) add(ground_, identity, 1);
+            const auto sceneTag = static_cast<unsigned>(scene.course) + 4u * static_cast<unsigned>(asset.model);
+            const PathView pathView{viewProjection, eye, lightDirection, lamps, camp ? camp->origin() : glm::dvec2(0.0),
+                {ovalStraightHalfLength, ovalTurnRadius, ovalRoadHalfWidth}, viewDistance, sceneTag, night, scene.menu,
+                graphics_.pathSamples(), car.setup};
+            const float renderScale = graphics_.resolutionScale();
+            traced = pathTracer_->trace(pathView, instances, std::max(1, static_cast<int>(width * renderScale)),
+                                        std::max(1, static_cast<int>(height * renderScale)));
+        }
+    } else if (pathTracer_) {
+        pathTracer_->resetHistory();
+    }
+    pathTracingActive_ = traced;
+#endif
+
     SceneShadows lighting;
     lighting.nearDepth = shadow_->depthTexture();
     if ((!night || camp) && !scene.menu) {
@@ -1088,29 +1176,33 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
     glUniform3fv(eye_, 1, glm::value_ptr(eye));
     glUniformMatrix4fv(viewProjection_, 1, GL_FALSE, glm::value_ptr(viewProjection));
 
+    const auto drawGrass = [&] {
+        const auto& outlets = car.setup.isDiesel() ? asset.dieselExhaust : asset.gasolineExhaust;
+        const float rpmFraction = (car.rpm - idleRpm) / (engineSpec(asset.model, car.setup.engine).torqueCurve.back().rpm - idleRpm);
+        const float exhaustFlow = isTurbine(asset.model, car.setup.engine)
+            ? car.turbineExhaustFlow()
+            : car.engineLoad * glm::smoothstep(0.08f, 0.8f, rpmFraction);
+        camp_->grass().draw(viewProjection, lighting, lamps, lightDirection, eye, camp->origin(), scene.time, night,
+                           outlets, bodyModel, exhaustFlow);
+        glUseProgram(program_);
+    };
     if (camp) {
         glUniform1i(groundPass_, GL_FALSE);
         glUniform1i(campGround_, GL_TRUE);
         camp_->drawSurfaces(*camp, viewProjection, [&](const MeshBuffer& part, const glm::mat4& model) {
             draw(part, model, night, false);
         });
-        effects.renderMarks(viewProjection, 0, true);
+        if (!traced) effects.renderMarks(viewProjection);
         glUseProgram(program_);
         glUniform1i(campGround_, GL_FALSE);
         camp_->drawProps([&](const MeshBuffer& prop, GLuint buffer, GLsizei count) {
             draw(prop, identity, night, false, buffer, count);
         });
-        const auto& outlets = car.setup.isDiesel() ? asset.dieselExhaust : asset.gasolineExhaust;
-        const float rpmFraction = (car.rpm - idleRpm) / (engineSpec(asset.model, car.setup.engine).torqueCurve.back().rpm - idleRpm);
-        const float exhaustFlow = isTurbine(asset.model, car.setup.engine)
-            ? car.turbineExhaustFlow()
-            : car.engineLoad * glm::smoothstep(0.08f, 0.8f, rpmFraction);
-        camp_->grass().draw(viewProjection, lighting, lamps, camp->origin(), scene.time, night, outlets, bodyModel, exhaustFlow);
-        glUseProgram(program_);
+        if (!traced) drawGrass();
     } else if (!scene.menu) {
         glUniform1i(groundPass_, GL_TRUE);
         draw(ground_, identity, night, false);
-        effects.renderMarks(viewProjection);
+        if (!traced) effects.renderMarks(viewProjection);
         glUseProgram(program_);
     } else if (scene.titleDrift) {
         effects.renderContactShadow(asset, car, viewProjection);
@@ -1120,7 +1212,7 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
     glUniform1i(groundPass_, GL_FALSE);
     glUniform1i(receivesVehicleLights_, GL_FALSE);
 
-    if (!scene.menu && graphics_.reflections) {
+    if (!scene.menu && graphics_.reflections && !traced) {
         const float logRange = std::log2(1.0f + viewDistance);
         const auto texture = post_.captureReflections(projection, logRange);
         glUseProgram(program_);
@@ -1132,10 +1224,6 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
         glUniform1f(reflectionLogRange_, logRange);
     }
 
-    const glm::vec3 srgb = glm::vec3(glm::max(car.setup.paint, glm::ivec3(0))) / 255.0f;
-    const glm::vec3 linearPaint = glm::mix(srgb / 12.92f, glm::pow((srgb + 0.055f) / 1.055f, glm::vec3(2.4f)),
-                                          glm::greaterThan(srgb, glm::vec3(0.04045f)));
-    const glm::vec3* paint = car.setup.paint.x >= 0 ? &linearPaint : nullptr;
     drawOpaque([&](const MeshBuffer& part, const glm::mat4& model) {
         draw(part, model, night, car.brakeLights, 0, 0, paint);
     });
@@ -1152,17 +1240,26 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
             }
         }
     };
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glEnable(GL_CULL_FACE);
-    glDepthMask(GL_FALSE);
-    glCullFace(GL_FRONT);
-    drawGlass();
-    glCullFace(GL_BACK);
-    drawGlass();
-    glDepthMask(GL_TRUE);
-    glDisable(GL_CULL_FACE);
-    glDisable(GL_BLEND);
+#ifdef RACING_DXR
+    if (traced) {
+        pathTracer_->composite();
+        if (!scene.menu) effects.renderMarks(viewProjection);
+        if (camp) drawGrass();
+    } else
+#endif
+    {
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glEnable(GL_CULL_FACE);
+        glDepthMask(GL_FALSE);
+        glCullFace(GL_FRONT);
+        drawGlass();
+        glCullFace(GL_BACK);
+        drawGlass();
+        glDepthMask(GL_TRUE);
+        glDisable(GL_CULL_FACE);
+        glDisable(GL_BLEND);
+    }
 
     glm::vec4 jetScreen(0.0f);
     if (!scene.menu || scene.titleDrift) {

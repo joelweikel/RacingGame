@@ -203,8 +203,9 @@ std::vector<CampGrassPlant> CampWorld::buildGrass(CampTile tile, int samples, Gr
             const float y = static_cast<float>(meshHeight(x, z, &slope));
             if (glm::dot(slope, slope) > 1.3f) continue;
             const float size = random(gx, gz, 733);
+            const float shade = 0.65f * random(gx, gz, 743) + 0.35f * static_cast<float>(noise(x / 7.0, z / 7.0, 757));
             plants.push_back({{static_cast<float>(localX), y - 0.012f, static_cast<float>(localZ)}, slope,
-                0.22f + 0.77f * size, 0.15f + 0.14f * size, 6.2831853f * random(gx, gz, 739), random(gx, gz, 743)});
+                0.16f + 0.67f * size, 0.15f + 0.14f * size, 6.2831853f * random(gx, gz, 739), shade});
         }
     }
     return plants;
