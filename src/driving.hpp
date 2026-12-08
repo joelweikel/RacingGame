@@ -3,9 +3,14 @@
 #include "car.hpp"
 #include "course.hpp"
 
+#include <cstddef>
+#include <string_view>
+
 inline constexpr int highestGear = 6;
 inline constexpr float idleRpm = 850.0f;
 inline constexpr float metersPerSecondToMph = 2.2369363f;
+
+enum class DriveMode { Street, Comfort, Track, Derelict, Off, EV, TrackAggressive };
 
 struct DriveInput {
     float throttle = 0.0f;
@@ -22,6 +27,7 @@ struct WheelState {
     float slip = 0.0f;
     float load = 0.0f;
     float groundTravel = 0.0f;
+    float bumpLoad = 0.0f;
 };
 
 struct SuspensionState {
@@ -47,9 +53,13 @@ struct CarState {
     bool brakeLights = false;
     bool clutchDisengaged = false;
     bool launchStaged = false;
+    float launchBoost = 0.0f;
+    float launchClutch = 0.0f;
+    float launchReleaseRpm = 0.0f;
     float rpm = idleRpm;
     float shiftTime = 0.0f;
     CarSetup setup;
+    std::size_t driveModeIndex = 0;
     float rearDriveFraction = 0.0f; // On-demand clutch engagement.
     float engineLoad = 0.0f;
     float turboSpeed = 0.0f;
@@ -61,7 +71,6 @@ struct CarState {
     float electricHorsepower = 0.0f;
     float turbineCoupling = 1.0f;
     float turbinePulsePhase = 0.0f;
-    float turbineLaunch = 0.0f;
     unsigned turbineEngagements = 0;
 
     float turbineExhaustFlow() const {
@@ -72,6 +81,11 @@ struct CarState {
         return 0.16f + turbineSpool * turbineSpool * glm::mix(2.46f, 0.42f, turbineCoupling);
     }
 };
+
+DriveMode driveMode(CarModel model, const CarState& car);
+std::string_view driveModeName(DriveMode mode);
+void cycleDriveMode(CarModel model, CarState& car);
+bool electricOnly(CarModel model, const CarState& car);
 
 void drive(CarState& car, const CarAsset& asset, const DriveInput& input, float dt, const CampWorld* camp = nullptr,
            Course course = Course::TestGrid);

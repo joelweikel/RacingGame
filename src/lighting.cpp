@@ -269,6 +269,19 @@ void main() {
         ring = exp(-front * front * 1050.0) * (1.0 - uRipple.z);
     }
     vec3 scene = texture(uScene, uv).rgb;
+    if (!uMenu && uSpeedEffect > 0.001) {
+        // Smear peripheral scenery outward while keeping the chase target sharp.
+        vec2 radial = uv - vec2(0.5, 0.46);
+        float peripheral = smoothstep(0.24, 0.63, length(radial * vec2(1.15, 1.0)));
+        if (peripheral > 0.0) {
+            vec2 stride = radial * (0.020 * uSpeedEffect * peripheral);
+            vec3 trail = vec3(0.0);
+            for (int tap = 1; tap <= 5; ++tap) {
+                trail += texture(uScene, uv - stride * float(tap)).rgb;
+            }
+            scene = mix(scene, trail * 0.2, 0.80 * peripheral);
+        }
+    }
     if (any(isnan(scene)) || any(isinf(scene))) {
         scene = vec3(0.094, 0.108, 0.119);
     }

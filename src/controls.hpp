@@ -11,13 +11,14 @@
 
 enum class Action {
     Accelerate, Reverse, Left, Right, Brake, Handbrake, GearDown, GearUp, Automatic, Night, Reset, Pause,
-    LookLeft, LookRight, LookUp, LookDown, Clutch, Count
+    LookLeft, LookRight, LookUp, LookDown, Clutch, DriveMode, Count
 };
 
 inline constexpr int actionCount = static_cast<int>(Action::Count);
 inline constexpr std::array<std::string_view, actionCount> actionLabels{
     "Accelerate", "Reverse", "Steer left", "Steer right", "Brake", "Handbrake", "Shift down", "Shift up",
-    "Toggle automatic", "Day / night", "Reset car", "Pause", "Look left", "Look right", "Look up", "Look down", "Clutch"
+    "Toggle automatic", "Day / night", "Reset car", "Pause", "Look left", "Look right", "Look up", "Look down", "Clutch",
+    "Drive mode"
 };
 
 #ifndef __EMSCRIPTEN__

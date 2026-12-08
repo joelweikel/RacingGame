@@ -64,7 +64,7 @@ private:
     void drawBloom();
     void resizeBloom(glm::ivec2 size);
 
-    std::array<std::array<Glyph, 95>, 3> glyphs_{};
+    std::array<std::array<Glyph, 96>, 3> glyphs_{};
     std::vector<Vertex> vertices_, lights_;
     glm::vec2 viewport_{uiSize}, origin_{0.0f};
     glm::ivec2 bloomSize_{0};

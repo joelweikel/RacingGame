@@ -183,13 +183,13 @@ void maelstromPanel(UiDraw& ui, glm::vec2 p)
 }
 
 void maelstromHud(UiDraw& ui, glm::vec2 corner, const CarState& car, const EngineSpec& spec,
-                  std::string_view speed, bool turbine, float time)
+                  std::string_view speed, bool turbine, bool ev, float time)
 {
     const auto p = corner - glm::vec2(354, 196);
     maelstromPanel(ui, p);
-    const float rpm = turbine ? glm::mix(maelstromIdleRpm, maelstromMaxRpm, car.turbineSpool) : car.rpm;
+    const float rpm = ev ? 0.0f : turbine ? glm::mix(maelstromIdleRpm, maelstromMaxRpm, car.turbineSpool) : car.rpm;
     const float revs = std::clamp(rpm / spec.torqueCurve.back().rpm, 0.0f, 1.0f);
-    const float hp = turbine ? car.electricHorsepower : 0.0f;
+    const float hp = turbine || ev ? car.electricHorsepower : 0.0f;
     const float assist = std::clamp(hp / (2.0f * maelstromMotorHp), 0.0f, 1.0f);
     const auto center = p + maelstromDialCenter;
     gaugeArc(ui, center, 101, 6, assist, electricBlue, violet, time);
@@ -200,19 +200,19 @@ void maelstromHud(UiDraw& ui, glm::vec2 corner, const CarState& car, const Engin
     };
     const auto rpmLabel = std::to_string(std::lround(rpm / 50.0f) * 50);
     const auto powerLabel = std::to_string(std::lround(100.0f * assist)) + "%";
-    label(turbine ? "GAS RPM" : "ENGINE RPM", 201, 75, 13, coral);
+    label(turbine || ev ? "GAS RPM" : "ENGINE RPM", 201, 75, 13, ev ? muted : coral);
     label("ELEC POWER", 276, 75, 13, hp > 0.0f ? glm::vec4(0.50f, 0.69f, 1.0f, 1.0f) : muted);
-    label(rpmLabel, 201, 90, 26, white, display);
-    label(turbine ? std::string_view(powerLabel) : "OFF", 276, 90, 26, white, display);
+    label(ev ? "OFF" : std::string_view(rpmLabel), 201, 90, 26, white, display);
+    label(turbine || ev ? std::string_view(powerLabel) : "OFF", 276, 90, 26, white, display);
     ui.line(p + glm::vec2(239, 77), p + glm::vec2(239, 111), 1, gaugeTrack);
     ui.line(p + glm::vec2(164, 126), p + glm::vec2(314, 126), 1, gaugeTrack);
     label(speed, 239, 129, 49, white, UiFont::SpectralSpeed);
     label("MPH", 239, 175, 14, muted);
 
-    const std::string gear = car.gear < 0 ? "R" : turbine ? "D" : std::to_string(car.gear);
+    const std::string gear = car.gear < 0 ? "R" : turbine || ev ? "D" : std::to_string(car.gear);
     ui.text("GEAR", p + glm::vec2(21, 117), 13, muted);
     ui.text(gear, p + glm::vec2(19, 130), 40, white, display);
-    ui.text(turbine ? "HYBRID" : car.automatic ? "AUTO" : "MANUAL", p + glm::vec2(58, 126), 14, white);
+    ui.text(ev ? "ELECTRIC" : turbine ? "HYBRID" : car.automatic ? "AUTO" : "MANUAL", p + glm::vec2(58, 126), 14, white);
     ui.circle(p + glm::vec2(61, 153), 2.6f, car.brakeLights ? red : muted * 0.5f);
     ui.text("BRAKE", p + glm::vec2(68, 146), 12, car.brakeLights ? coral : muted);
     ui.line(p + glm::vec2(127, 116), p + glm::vec2(127, 178), 1, gaugeTrack);
@@ -305,8 +305,14 @@ void slimHud(UiDraw& ui, glm::vec2 corner, const CarState& car, const EngineSpec
 
 } // namespace
 
+UiBox driveModeButton(const UiDraw& ui)
+{
+    const auto view = ui.viewportBounds();
+    return {view.x + 24.0f, view.y + 93.0f, 218.0f, 34.0f};
+}
+
 void drawHud(UiDraw& ui, const CarState& car, CarModel model, std::string_view course,
-             std::string_view pauseKey, bool active, float time)
+             std::string_view pauseKey, bool active, float time, bool modeHovered)
 {
     const auto& spec = engineSpec(model, car.setup.engine);
     const auto view = ui.viewportBounds();
@@ -316,8 +322,22 @@ void drawHud(UiDraw& ui, const CarState& car, CarModel model, std::string_view c
     const bool gale = model == CarModel::Gale;
     const bool maelstrom = model == CarModel::Maelstrom;
     const bool turbine = isTurbine(model, car.setup.engine);
+    const bool ev = electricOnly(model, car);
     indicators(ui, view, course, carSpec(model).name, pauseKey, active, gale || maelstrom);
-    if (maelstrom) maelstromHud(ui, corner, car, spec, speed, turbine, time);
+    const auto button = driveModeButton(ui);
+    const auto mode = driveModeName(driveMode(model, car));
+    const bool light = gale || maelstrom;
+    frame(ui, button, 9, light);
+    if (modeHovered) ui.rounded(button, 9, {0.16f, 0.50f, 0.98f, 0.23f});
+    const auto buttonText = light ? navy : white;
+    ui.text("Drive mode", {button.x + 11, button.y + 8}, 14, light ? ink : muted);
+    ui.text(mode, {button.x + button.w - 27 - ui.measure(mode, 16), button.y + 7}, 16, buttonText);
+    if (active) {
+        const glm::vec2 tip{button.x + button.w - 11, button.center().y};
+        ui.line(tip - glm::vec2(4, 4), tip, 1.5f, buttonText);
+        ui.line(tip, tip + glm::vec2(-4, 4), 1.5f, buttonText);
+    }
+    if (maelstrom) maelstromHud(ui, corner, car, spec, speed, turbine, ev, time);
     else if (gale) galeHud(ui, corner, car, spec, speed, time);
     else slimHud(ui, corner, car, spec, speed, active);
     if (spec.boostBar > 0.0f) {

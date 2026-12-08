@@ -164,9 +164,8 @@ void smokeTestHandling(const CarAsset& asset)
     }
     const float frontSlip = std::max(powerTurn.wheels[0].slip, powerTurn.wheels[1].slip);
     const float rearSlip = std::max(powerTurn.wheels[2].slip, powerTurn.wheels[3].slip);
-    if (frontSlip > 0.45f || powerTurn.heading < 0.2f ||
-        (asset.model == CarModel::SlimRider ? rearSlip < 0.65f : rearSlip > 0.45f)) {
-        throw std::runtime_error("Power turn lost front grip or failed to preserve the car's handling balance");
+    if (frontSlip > 0.45f || powerTurn.heading < 0.2f || rearSlip > 0.45f) {
+        throw std::runtime_error("Assisted power turn lost grip or failed to rotate");
     }
 }
 
@@ -174,6 +173,8 @@ void smokeTestDonuts(const CarAsset& asset)
 {
     for (const float steering : {-1.0f, 1.0f}) {
         CarState car;
+        cycleDriveMode(asset.model, car);
+        cycleDriveMode(asset.model, car);
         for (int step = 0; step < 720; ++step) {
             drive(car, asset, {1.0f, steering}, fixedStep);
         }
@@ -184,10 +185,15 @@ void smokeTestDonuts(const CarAsset& asset)
             drive(car, asset, {1.0f, steering}, fixedStep);
             const glm::vec3 side = glm::cross(forward(car.heading), glm::vec3{0.0f, 1.0f, 0.0f});
             const float speed = glm::length(car.velocity);
-            if (speed < 3.0f || speed > 8.0f || glm::dot(car.velocity, side) * steering < 0.22f * speed ||
-                std::max(car.wheels[2].slip, car.wheels[3].slip) < 0.65f || car.brakeLights ||
-                glm::length(car.position - start) > 10.0f) {
-                throw std::runtime_error("SlimRider failed to sustain a tight donut");
+            const float lateralFraction = glm::dot(car.velocity, side) * steering / std::max(0.01f, speed);
+            const float rearSlip = std::max(car.wheels[2].slip, car.wheels[3].slip);
+            const float distance = glm::length(car.position - start);
+            if (speed < 3.0f || speed > 8.0f || lateralFraction < 0.22f || rearSlip < 0.65f ||
+                car.brakeLights || distance > 10.0f) {
+                throw std::runtime_error("SlimRider failed to sustain a tight donut in Derelict mode at step " +
+                    std::to_string(step) + " with speed " + std::to_string(speed) +
+                    ", lateral velocity fraction " + std::to_string(lateralFraction) +
+                    ", rear slip " + std::to_string(rearSlip) + ", and distance " + std::to_string(distance));
             }
             rotation += car.yawRate * steering * fixedStep;
         }
@@ -215,7 +221,8 @@ void smokeTestOvalSurfaces(const CarAsset& asset, TireEffects& effects)
         for (int step = 0; step < 60; ++step) drive(*state, asset, {0.0f, 0.0f, true}, fixedStep, nullptr, course);
     }
     if (road.velocity.x >= sand.velocity.x - 1.5f) {
-        throw std::runtime_error("Dustline Oval asphalt did not brake harder than sand");
+        throw std::runtime_error("Dustline Oval braking speeds on asphalt and sand: " +
+            std::to_string(road.velocity.x) + " vs " + std::to_string(sand.velocity.x) + " m/s");
     }
 
     CarState sliding;
@@ -349,6 +356,10 @@ void smokeTest(const CarAsset& asset, Renderer& renderer, TireEffects& effects, 
     camera.updateSpeed(12.0f, fixedStep);
     if (camera.speedEffect != 0.0f) {
         throw std::runtime_error("Speed effects active at low speed");
+    }
+    camera.updateSpeed(60.0f / metersPerSecondToMph, 1.0f);
+    if (camera.speedEffect < 0.10f || camera.speedEffect > 0.30f) {
+        throw std::runtime_error("Speed effects did not build progressively around 60 mph");
     }
     camera.updateSpeed(68.0f, 1.0f);
     if (camera.speedEffect < 0.9f) {
@@ -655,23 +666,132 @@ void smokeTestGale(const CarAsset& asset, Renderer& renderer, TireEffects& effec
               << asset.wheel.size() << " wheel primitives. AWD and automatic upshift verified.\n";
 }
 
-void smokeTestLaunchControls(const CarAsset& asset)
+void smokeTestLaunchControls(const CarAsset& asset, EngineChoice choice = EngineChoice::Stock, bool track = false)
 {
     CarState car;
+    car.setup.engine = choice;
+    if (track) cycleDriveMode(asset.model, car);
+    const auto& engine = engineSpec(asset.model, choice);
     const DriveInput staging{1.0f, 0.0f, false, false, false, true};
-    for (int i = 0; i < 480; ++i) drive(car, asset, staging, fixedStep);
-    if (!car.launchStaged || !car.clutchDisengaged || !car.brakeLights || car.rpm < 3000.0f ||
+    const int stagingSteps = choice == EngineChoice::Diesel ? 120 : 480;
+    for (int i = 0; i < stagingSteps; ++i) drive(car, asset, staging, fixedStep);
+    const float stagedRpm = car.rpm;
+    const float redline = engine.torqueCurve.back().rpm;
+    if (!car.launchStaged || !car.clutchDisengaged || !car.brakeLights || car.rpm < 2450.0f ||
+        car.rpm > redline * 0.78f ||
         glm::length(car.position) > 0.10f) {
         throw std::runtime_error("Launch control failed to hold the car and build revs");
     }
-    for (int i = 0; i < 60; ++i) drive(car, asset, {1.0f}, fixedStep);
-    if (car.launchStaged || car.clutchDisengaged || car.velocity.x < 1.0f) {
-        throw std::runtime_error("Releasing the reverse pedal failed to launch");
+    CarState ordinary;
+    ordinary.setup.engine = choice;
+    ordinary.driveModeIndex = car.driveModeIndex;
+    for (int i = 0; i < 36; ++i) {
+        drive(car, asset, {1.0f}, fixedStep);
+        drive(ordinary, asset, {1.0f}, fixedStep);
+        if (i < 3 && std::abs(car.rpm - stagedRpm) > stagedRpm * 0.03f) {
+            throw std::runtime_error("Engine RPM jumped when launch control released");
+        }
+        if (choice == EngineChoice::Joeltech && car.rpm >= engine.upshiftRpm) {
+            throw std::runtime_error("Joeltech I5 reached the limiter during launch");
+        }
+        if (i == 23 && choice == EngineChoice::Stock && asset.model == CarModel::Gale && car.rpm > stagedRpm - 700.0f) {
+            throw std::runtime_error("Gale launch clutch took too long to bring RPM down");
+        }
+    }
+    const float minimumGain = isTurbine(asset.model, choice) ? 0.22f : 0.48f;
+    if (car.launchStaged || car.clutchDisengaged || car.velocity.x < ordinary.velocity.x + minimumGain) {
+        throw std::runtime_error("Staged launch failed to accelerate harder than a normal start: " +
+                                 std::to_string(car.velocity.x) + " vs " + std::to_string(ordinary.velocity.x) + " m/s");
     }
     const DriveInput clutch{1.0f, 0.0f, false, false, true};
     for (int i = 0; i < 60; ++i) drive(car, asset, clutch, fixedStep);
     if (!car.clutchDisengaged || car.rpm < 3000.0f) {
         throw std::runtime_error("Disengaging the clutch failed to free-rev while moving");
+    }
+}
+
+void smokeTestTrackShifts(const CarAsset& asset, EngineChoice choice)
+{
+    CarState car;
+    car.setup.engine = choice;
+    cycleDriveMode(asset.model, car);
+    // Seed wheelspin with enough road speed to expose an RPM-only upshift.
+    car.velocity.x = 11.0f;
+    car.rpm = engineSpec(asset.model, choice).torqueCurve.back().rpm;
+    for (auto& wheel : car.wheels) wheel.angularSpeed = 60.0f / asset.wheelRadius;
+    drive(car, asset, {1.0f}, fixedStep);
+    if (car.gear != 1) throw std::runtime_error("Track mode upshifted on wheelspin");
+    for (auto& wheel : car.wheels) wheel.angularSpeed = car.velocity.x / asset.wheelRadius;
+    for (int i = 0; i < 1200; ++i) {
+        const int gear = car.gear;
+        drive(car, asset, {1.0f}, fixedStep);
+        if (car.gear < gear) throw std::runtime_error("Track mode hunted between gears under acceleration");
+    }
+    if (car.gear < 2) throw std::runtime_error("Track mode did not upshift as road speed increased");
+}
+
+void smokeTestDriveModes(const CarAsset& asset)
+{
+    using Mode = DriveMode;
+    const auto model = asset.model;
+    const auto modes = model == CarModel::Maelstrom ? std::vector{Mode::Street, Mode::TrackAggressive, Mode::Track, Mode::Off, Mode::EV}
+        : model == CarModel::Gale ? std::vector{Mode::Comfort, Mode::Track, Mode::Off}
+        : std::vector{Mode::Street, Mode::Track, Mode::Derelict};
+    CarState selected;
+    for (const auto mode : modes) {
+        if (driveMode(model, selected) != mode) throw std::runtime_error("Drive mode cycle order is incorrect");
+        cycleDriveMode(model, selected);
+    }
+    if (driveMode(model, selected) != modes.front()) throw std::runtime_error("Drive mode cycle did not wrap");
+
+    CarState street;
+    street.position.z = 18.0f;
+    street.velocity.x = 28.0f;
+    for (auto& wheel : street.wheels) wheel.angularSpeed = street.velocity.x / asset.wheelRadius;
+    CarState track = street;
+    do { cycleDriveMode(model, track); } while (driveMode(model, track) != Mode::Track);
+    CarState off = track;
+    cycleDriveMode(model, off);
+    for (int i = 0; i < 36; ++i) {
+        for (auto* state : {&street, &track, &off}) {
+            drive(*state, asset, {0.0f, 0.0f, true}, fixedStep, nullptr, Course::DustlineOval);
+        }
+    }
+    if (street.wheels[0].angularSpeed * asset.wheelRadius < 0.75f * street.velocity.x ||
+        track.wheels[0].angularSpeed * asset.wheelRadius < 0.75f * track.velocity.x ||
+        off.wheels[0].angularSpeed * asset.wheelRadius > 0.5f * off.velocity.x) {
+        throw std::runtime_error("ABS did not prevent front wheel lock in the assisted modes");
+    }
+
+    street = {};
+    street.velocity = {18.0f, 0.0f, 2.0f};
+    street.yawRate = 1.3f;
+    for (auto& wheel : street.wheels) wheel.angularSpeed = street.velocity.x / asset.wheelRadius;
+    CarState trackSlide = street;
+    trackSlide.driveModeIndex = track.driveModeIndex;
+    for (int i = 0; i < 18; ++i) {
+        drive(street, asset, {}, fixedStep);
+        drive(trackSlide, asset, {}, fixedStep);
+    }
+    if (std::abs(street.yawRate) >= std::abs(trackSlide.yawRate) - 0.025f) {
+        throw std::runtime_error("Stability control did not help arrest a slide");
+    }
+
+    if (model == CarModel::SlimRider) {
+        CarState assistedStart;
+        assistedStart.position.z = 18.0f;
+        CarState trackStart = assistedStart;
+        cycleDriveMode(model, trackStart);
+        for (int i = 0; i < 30; ++i) {
+            drive(assistedStart, asset, {1.0f}, fixedStep, nullptr, Course::DustlineOval);
+            drive(trackStart, asset, {1.0f}, fixedStep, nullptr, Course::DustlineOval);
+        }
+        const auto excessSpin = [&](const CarState& car) {
+            return car.wheels[2].angularSpeed * asset.wheelRadius - car.velocity.x;
+        };
+        if (excessSpin(trackStart) < excessSpin(assistedStart) + 3.0f) {
+            throw std::runtime_error("Traction control did not limit wheelspin on a loose surface");
+        }
     }
 }
 
@@ -732,6 +852,38 @@ void smokeTestMaelstrom(const CarAsset& asset, Renderer& renderer, TireEffects& 
     for (int i = 0; i < 720; ++i) drive(highSpeed, asset, {1.0f}, fixedStep);
     if (std::abs(highSpeed.electricHorsepower - 2.0f * maelstromMotorHp) > 0.1f) {
         throw std::runtime_error("Electric power did not level off at the motors' rated output");
+    }
+    for (std::size_t i = 0; i < highSpeed.wheels.size(); ++i) {
+        const auto& hub = asset.hubs[i];
+        const auto& body = highSpeed.suspension;
+        const float compression = -body.heave - body.pitch * hub.x + body.roll * hub.z;
+        if (compression > 0.046f) throw std::runtime_error("Maelstrom suspension passed its bump stops at speed");
+    }
+
+    CarState aggressive;
+    cycleDriveMode(asset.model, aggressive);
+    aggressive.velocity.x = 45.0f;
+    for (auto& wheel : aggressive.wheels) wheel.angularSpeed = aggressive.velocity.x / asset.wheelRadius;
+    CarState track = aggressive;
+    cycleDriveMode(asset.model, track);
+    CarState fullThrottle = aggressive;
+    for (int i = 0; i < 120; ++i) {
+        const DriveInput braking = i < 60 ? DriveInput{0.0f, 0.0f, true} : DriveInput{-1.0f};
+        drive(aggressive, asset, braking, fixedStep);
+        drive(track, asset, braking, fixedStep);
+        drive(fullThrottle, asset, {1.0f}, fixedStep);
+        if (aggressive.turbineSpool > fullThrottle.turbineSpool + 0.0001f) {
+            throw std::runtime_error("Brake-induced turbine spool exceeded the full-throttle rate");
+        }
+    }
+    if (aggressive.turbineSpool < 0.44f || track.turbineSpool > 0.01f || wheelLoad(aggressive) < wheelLoad(track) * 1.07f) {
+        throw std::runtime_error("Only Track (Aggressive) should spool the turbine for downforce under braking");
+    }
+    CarState ev = aggressive;
+    while (driveMode(asset.model, ev) != DriveMode::EV) cycleDriveMode(asset.model, ev);
+    for (int i = 0; i < 120; ++i) drive(ev, asset, {1.0f}, fixedStep);
+    if (ev.turbineSpool != 0.0f || ev.rpm != 0.0f || ev.electricHorsepower < 200.0f || ev.velocity.x <= aggressive.velocity.x) {
+        throw std::runtime_error("EV mode did not shut off the turbine and maintain electric drive");
     }
 
     CarState launch;
@@ -924,6 +1076,24 @@ void smokeTestCamp(const CarAsset& asset, Renderer& renderer, TireEffects& effec
     }
     if (!foundBank || !foundUneven) throw std::runtime_error("Camp slope check did not exercise suspension travel");
 
+    CarState hill;
+    hill.position = camp.spawn();
+    for (int i = 0; i < 12; ++i) {
+        hill.heading = camp.spawnHeading() + i * 0.523599f;
+        placeOnCampSurface(hill, asset, camp);
+        if (hill.groundSlope.x < -0.10f) break;
+    }
+    if (hill.groundSlope.x >= -0.10f) throw std::runtime_error("Reverse test did not find an uphill grade");
+    const auto downslope = forward(hill.heading);
+    hill.gear = -1;
+    hill.velocity = downslope;
+    for (auto& wheel : hill.wheels) wheel.angularSpeed = 1.0f / asset.wheelRadius;
+    for (int step = 0; step < 120; ++step) {
+        drive(hill, asset, {-0.5f}, fixedStep, &camp);
+        if (hill.brakeLights || hill.gear != -1) throw std::runtime_error("Reverse reapplied the brakes during uphill rollback");
+    }
+    if (glm::dot(hill.velocity, downslope) >= -0.5f) throw std::runtime_error("Reverse failed to climb the hill after rollback");
+
     SceneView scene;
     scene.course = Course::DerelictCamp;
     scene.camp = &camp;
@@ -1099,7 +1269,9 @@ public:
         controls.poll();
         const auto cursor = controls.menu().cursor * glm::vec2(
             static_cast<float>(width) / displayWidth, static_cast<float>(height) / displayHeight);
-        menu.update(controls, ui.fromScreen(cursor), dt);
+        const auto uiCursor = ui.fromScreen(cursor);
+        const bool wasDriving = lastScreen == Screen::Drive;
+        menu.update(controls, uiCursor, dt);
         const bool startingFromMap = lastScreen == Screen::Maps;
         const bool enteringGarage = menu.screen() == Screen::Garage && lastScreen != Screen::Garage;
         if (menu.screen() != lastScreen) {
@@ -1124,14 +1296,23 @@ public:
         renderers[i]->setGraphics(menu.graphics());
         if (enteringGarage) menu.setGarageAsset(asset);
         const DriveInput input = driving ? controls.drive() : DriveInput{};
+        const bool modeHovered = driving && glfwGetInputMode(window.get(), GLFW_CURSOR) == GLFW_CURSOR_NORMAL &&
+                                 driveModeButton(ui).contains(uiCursor);
         if (driving) {
-            if (controls.justPressed(Action::Reset)) reset();
-            const bool turbine = isTurbine(model, car.setup.engine);
-            if (!turbine && controls.justPressed(Action::Automatic)) car.automatic = !car.automatic;
+            if (controls.justPressed(Action::Reset)) {
+                const auto mode = car.driveModeIndex;
+                reset();
+                car.driveModeIndex = mode;
+            }
+            if (wasDriving && (controls.justPressed(Action::DriveMode) || (modeHovered && controls.menu().click))) {
+                cycleDriveMode(model, car);
+            }
+            const bool hybridDrive = isTurbine(model, car.setup.engine) || electricOnly(model, car);
+            if (!hybridDrive && controls.justPressed(Action::Automatic)) car.automatic = !car.automatic;
             if (controls.justPressed(Action::Night)) night = !night;
             const int shift = static_cast<int>(controls.justPressed(Action::GearUp)) -
                               static_cast<int>(controls.justPressed(Action::GearDown));
-            if (!turbine && shift != 0) shiftGear(car, shift);
+            if (!hybridDrive && shift != 0) shiftGear(car, shift);
             const auto look = controls.look();
             cameraInput.update(window.get(), camera, dt, look);
             accumulator += dt;
@@ -1167,7 +1348,7 @@ public:
         }
         if (!view.menu) {
             const auto pauseBinding = controls.binding(static_cast<int>(Action::Pause), controls.usingGamepad());
-            drawHud(ui, car, menu.playerCar(), courseName(menu.course()), pauseBinding, driving, view.time);
+            drawHud(ui, car, menu.playerCar(), courseName(menu.course()), pauseBinding, driving, view.time, modeHovered);
         }
         menu.draw(ui, controls);
         ui.finish();
@@ -1280,6 +1461,13 @@ void run(const std::filesystem::path& assets, CarModel model, bool smoke, bool c
             return;
         }
         smokeTestLaunchControls(asset);
+        if (model == CarModel::SlimRider || model == CarModel::SlimCruiser) {
+            const auto swap = model == CarModel::SlimRider ? EngineChoice::Diesel : EngineChoice::Joeltech;
+            smokeTestLaunchControls(asset, swap);
+            if (swap == EngineChoice::Joeltech) smokeTestLaunchControls(asset, swap, true);
+            smokeTestTrackShifts(asset, swap);
+        }
+        smokeTestDriveModes(asset);
         if (model == CarModel::Maelstrom) {
             smokeTestMaelstrom(asset, renderer, effects);
             return;

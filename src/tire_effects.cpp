@@ -247,7 +247,8 @@ void TireEffects::update(const CarAsset& asset, const CarState& car, float dt, c
 
     const bool jet = isTurbine(asset.model, car.setup.engine);
     const bool diesel = car.setup.isDiesel();
-    const float exhaust = jet ? glm::smoothstep(0.20f, 0.90f, car.turbineSpool) * glm::mix(1.0f, 0.55f, car.turbineCoupling)
+    const float exhaust = electricOnly(asset.model, car) ? 0.0f
+                        : jet ? glm::smoothstep(0.20f, 0.90f, car.turbineSpool) * glm::mix(1.0f, 0.55f, car.turbineCoupling)
                               : diesel ? car.soot
                               : (car.afterfire > 0.0f && asset.model != CarModel::Maelstrom ? 1.0f : 0.0f);
     const auto& outlets = car.setup.isDiesel() ? asset.dieselExhaust : asset.gasolineExhaust;
@@ -477,7 +478,9 @@ void TireEffects::renderSmoke(const glm::mat4& viewProjection, const glm::mat4& 
 glm::vec4 TireEffects::renderJet(const CarAsset& asset, const CarState& car, const glm::mat4& body,
                                 const glm::mat4& viewProjection, const glm::vec3& eye, bool night)
 {
-    if (!isTurbine(asset.model, car.setup.engine) || asset.gasolineExhaust.empty()) return glm::vec4(0.0f);
+    if (!isTurbine(asset.model, car.setup.engine) || electricOnly(asset.model, car) || asset.gasolineExhaust.empty()) {
+        return glm::vec4(0.0f);
+    }
     const float spool = car.turbineSpool;
     const float open = 1.0f - car.turbineCoupling;
     const float diamonds = open * glm::smoothstep(0.52f, 0.86f, spool);

@@ -83,7 +83,7 @@ struct GameAudio::Playback {
     std::atomic<unsigned> targetTurbineEngagements{0};
     std::atomic<CarModel> model{CarModel::SlimRider};
     std::atomic<EngineChoice> engineChoice{EngineChoice::Stock};
-    std::atomic<bool> shifting{false}, afterfire{false};
+    std::atomic<bool> shifting{false}, afterfire{false}, electricOnlyMode{false};
 
     EngineSound engine;
     std::array<Loop, galeRecordings.size()> recordings;
@@ -94,6 +94,7 @@ struct GameAudio::Playback {
     float galeIdleBody = 0.0f;
     float dieselBody = 0.0f, turbo = 0.0f, boost = 0.0f, turboPhase = 0.0f;
     float turbineCoupling = 1.0f, rumblePhase = 0.0f, windLow = 0.0f, windHigh = 0.0f;
+    float motorPhase = 0.0f;
     float clunkAge = 1.0f;
     unsigned lastTurbineEngagements = 0;
     std::array<float, 2> dc{};
@@ -161,7 +162,8 @@ struct GameAudio::Playback {
         const auto carModel = model.load(std::memory_order_relaxed);
         const auto choice = engineChoice.load(std::memory_order_relaxed);
         const bool flatPlane = carModel == CarModel::Gale;
-        const bool turbine = isTurbine(carModel, choice);
+        const bool ev = electricOnlyMode.load(std::memory_order_relaxed);
+        const bool turbine = isTurbine(carModel, choice) && !ev;
         const bool compressionIgnition = choice == EngineChoice::Diesel;
         const bool shift = shifting.load(std::memory_order_relaxed);
         const bool fire = afterfire.load(std::memory_order_relaxed);
@@ -201,7 +203,12 @@ struct GameAudio::Playback {
                 untilPop = 2750 + static_cast<int>(720.0f * noise);
             }
             EngineSound::Stereo motor;
-            if (turbine) {
+            if (ev) {
+                motorPhase = std::fmod(motorPhase + tau * (85.0f + 19.0f * speed) / gameAudioRate, tau);
+                const float tone = (std::sin(motorPhase) + 0.14f * std::sin(2.0f * motorPhase)) *
+                    (0.022f + 0.058f * load) * smooth(0.0f, 3.0f, speed + load);
+                motor = {tone, 0.94f * tone};
+            } else if (turbine) {
                 const float spool = std::clamp((rpm - maelstromIdleRpm) / (maelstromMaxRpm - maelstromIdleRpm), 0.0f, 1.0f);
                 turbineCoupling += (coupling - turbineCoupling) * 0.0025f;
                 const float pitch = (75.0f + 1050.0f * std::pow(spool, 1.45f)) * (1.0f - 0.12f * turbineCoupling);
@@ -268,7 +275,8 @@ struct GameAudio::Playback {
 
             road += (noise - road) * 0.038f;
             roadHigh += (noise - roadHigh) * 0.28f;
-            const float air = (road * 0.13f + (roadHigh - road) * 0.035f) * smooth(5.0f, 59.0f, speed);
+            const float air = (road * 0.13f + (roadHigh - road) * 0.035f) * smooth(5.0f, 59.0f, speed) +
+                (road * 0.10f + (roadHigh - road) * 0.22f) * smooth(23.0f, 62.0f, speed);
             float tire = tires.sample(0.83f + 0.26f * smooth(5.0f, 47.0f, speed) + slip * 0.12f);
             if (tires.waveform.empty()) tire = roadHigh - road;
             tire *= slip * (0.23f + 0.43f * slip);
@@ -298,6 +306,7 @@ void GameAudio::update(CarModel model, const CarState& car, bool driving)
     const float load = driving ? car.engineLoad : 0.0f;
     playback_->model.store(model, std::memory_order_relaxed);
     playback_->engineChoice.store(car.setup.engine, std::memory_order_relaxed);
+    playback_->electricOnlyMode.store(electricOnly(model, car), std::memory_order_relaxed);
     playback_->afterfire.store(driving && car.afterfire > 0.0f, std::memory_order_relaxed);
     playback_->targetTurbo.store(driving ? car.turboSpeed : 0.0f, std::memory_order_relaxed);
     playback_->targetBoost.store(driving ? car.boost : 0.0f, std::memory_order_relaxed);

@@ -512,7 +512,9 @@ void ChaseCamera::update(const glm::vec2& mouseDelta, bool looking, float dt)
 
 void ChaseCamera::updateSpeed(float metersPerSecond, float dt)
 {
-    const float target = glm::smoothstep(23.0f, 65.0f, metersPerSecond);
+    const float mph = metersPerSecond * metersPerSecondToMph;
+    const float target = 0.48f * glm::smoothstep(49.0f, 80.0f, mph) +
+                         0.52f * glm::smoothstep(65.0f, 145.0f, mph);
     speedEffect += (target - speedEffect) * (1.0f - std::exp(-3.4f * dt));
     vibrationPhase = std::remainder(vibrationPhase + dt * (2.0f * pi), 2.0f * pi);
 }
@@ -979,7 +981,7 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
     const float chaseOffset = !scene.menu && asset.model == CarModel::Maelstrom ? 0.31f : 0.0f;
     const glm::vec3 orbit = forward(car.heading + camera.yaw + chaseOffset);
     const float pitch = 0.35f + camera.pitch;
-    const float launchPullback = 0.80f * car.turbineLaunch * (1.0f - car.turbineLaunch);
+    const float launchPullback = 1.6f * car.launchBoost * (1.0f - car.launchBoost);
     const float cameraDistance = scene.titleDrift ? 5.65f : (scene.menu ? 6.1f : 7.2f + launchPullback);
     const glm::vec3 focus = car.position + up * (0.45f + car.suspension.heave * 0.30f);
     const glm::vec3 cameraSide = glm::cross(orbit, up);
@@ -993,7 +995,7 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
     const glm::vec3 target = focus + direction * 0.45f + vibration * 0.25f;
     const float aspect = static_cast<float>(width) / static_cast<float>(height);
     const glm::mat4 view = glm::lookAt(eye, target, up);
-    const float fov = 56.0f + 5.5f * camera.speedEffect;
+    const float fov = 56.0f + 13.0f * camera.speedEffect;
     constexpr float menuAspect = 1280.0f / 720.0f;
     if (camp) {
         if (!camp_) camp_ = std::make_unique<CampRender>(assets_, quality_);
@@ -1179,7 +1181,7 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
     const auto drawGrass = [&] {
         const auto& outlets = car.setup.isDiesel() ? asset.dieselExhaust : asset.gasolineExhaust;
         const float rpmFraction = (car.rpm - idleRpm) / (engineSpec(asset.model, car.setup.engine).torqueCurve.back().rpm - idleRpm);
-        const float exhaustFlow = isTurbine(asset.model, car.setup.engine)
+        const float exhaustFlow = electricOnly(asset.model, car) ? 0.0f : isTurbine(asset.model, car.setup.engine)
             ? car.turbineExhaustFlow()
             : car.engineLoad * glm::smoothstep(0.08f, 0.8f, rpmFraction);
         camp_->grass().draw(viewProjection, lighting, lamps, lightDirection, eye, camp->origin(), scene.time, night,

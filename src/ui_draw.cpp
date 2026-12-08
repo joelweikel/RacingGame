@@ -26,6 +26,18 @@ constexpr std::array fonts{FontFace{"Barlow-SemiBold.ttf", 52.0f, 32, 95},
                            FontFace{"Spectral-BoldItalic.ttf", 112.0f, '0', 10}};
 constexpr glm::vec2 solid{-1.0f};
 constexpr float pi = 3.141592654f;
+constexpr std::size_t accentedIGlyph = 95;
+
+std::size_t nextGlyph(std::string_view& value)
+{
+    if (value.substr(0, 2) == u8"\u00ed") {
+        value.remove_prefix(2);
+        return accentedIGlyph;
+    }
+    const char c = value.front();
+    value.remove_prefix(1);
+    return (c >= 32 && c <= 126 ? c : '?') - 32;
+}
 
 constexpr auto vertexShader = R"glsl(
 layout(location = 0) in vec2 position;
@@ -104,6 +116,16 @@ UiDraw::UiDraw(const std::filesystem::path& assets)
         for (int i = 0; i < font.count; ++i) {
             const auto& c = metrics[i];
             glyphs_[style][font.first - 32 + i] = {{c.xoff, c.yoff, c.xoff2, c.yoff2},
+                glm::vec4(c.x0, c.y0, c.x1, c.y1) / static_cast<float>(atlasSize), c.xadvance};
+        }
+        if (style == static_cast<std::size_t>(UiFont::Label)) {
+            stbtt_packedchar accentedI{};
+            if (!stbtt_PackFontRange(&pack, bytes.data(), 0, font.pixels, 0x00ed, 1, &accentedI)) {
+                stbtt_PackEnd(&pack);
+                throw std::runtime_error("Could not pack the accented i in the UI font");
+            }
+            const auto& c = accentedI;
+            glyphs_[style][accentedIGlyph] = {{c.xoff, c.yoff, c.xoff2, c.yoff2},
                 glm::vec4(c.x0, c.y0, c.x1, c.y1) / static_cast<float>(atlasSize), c.xadvance};
         }
     }
@@ -367,9 +389,8 @@ void UiDraw::text(std::string_view value, glm::vec2 top, float size, glm::vec4 c
     const auto style = static_cast<std::size_t>(font);
     const float ratio = size / fonts[style].pixels;
     glm::vec2 pen = top + glm::vec2(0, size * 0.82f);
-    for (unsigned char c : value) {
-        if (c < 32 || c > 126) c = '?';
-        const auto& g = glyphs_[style][c - 32];
+    while (!value.empty()) {
+        const auto& g = glyphs_[style][nextGlyph(value)];
         const glm::vec2 a = pen + glm::vec2(g.bounds.x, g.bounds.y) * ratio;
         const glm::vec2 b = pen + glm::vec2(g.bounds.z, g.bounds.w) * ratio;
         quad({a, {g.uv.x, g.uv.y}, color}, {{b.x, a.y}, {g.uv.z, g.uv.y}, color},
@@ -382,9 +403,6 @@ float UiDraw::measure(std::string_view value, float size, UiFont font) const
 {
     const auto style = static_cast<std::size_t>(font);
     float advance = 0.0f;
-    for (unsigned char c : value) {
-        if (c < 32 || c > 126) c = '?';
-        advance += glyphs_[style][c - 32].advance;
-    }
+    while (!value.empty()) advance += glyphs_[style][nextGlyph(value)].advance;
     return advance * size / fonts[style].pixels;
 }

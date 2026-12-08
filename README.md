@@ -27,6 +27,8 @@ Drag the preview or use the look controls to orbit the car. The default look con
 
 Hold **Z** or click and hold the left stick to disengage the clutch. At a stop, hold **W + S** or both triggers to stage launch control. Keep accelerating and release reverse to launch. In the Maelstrom, hold the clutch and throttle to spool the turbine with both electric axles disengaged. The upward jet adds downforce and a little forward thrust, even while braking.
 
+Click **Drive mode** in the HUD, press **V**, or click the right stick to cycle modes. Street and Comfort enable traction control, stability control, and ABS. Track keeps ABS active. Derelíct and Off disable all three. The stock Maelstrom starts in Street, can run on its electric motors alone in EV, and spools the turbine for extra downforce under braking in Track (Aggressive).
+
 In Derelict Camp, aim a nearby exhaust outlet at the grass to see it bend. Gasoline cars spit flames on high-RPM shifts under throttle. Floor the diesel from low boost to roll coal, and watch the boost gauge as the turbo spools.
 
 ## Derelict Camp trees

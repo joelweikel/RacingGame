@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
+#include <utility>
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -13,7 +15,19 @@ constexpr float tau = 6.28318531f;
 constexpr float gravity = 9.81f;
 constexpr float wheelInertia = 1.45f;
 constexpr float rpmPerRadian = 60.0f / tau;
+constexpr float launchTurbineSpool = 0.68f;
 constexpr std::array<float, highestGear> gearRatios{2.66f, 1.78f, 1.30f, 1.00f, 0.80f, 0.63f};
+constexpr DriveMode slimModes[]{DriveMode::Street, DriveMode::Track, DriveMode::Derelict};
+constexpr DriveMode galeModes[]{DriveMode::Comfort, DriveMode::Track, DriveMode::Off};
+constexpr DriveMode maelstromModes[]{DriveMode::Street, DriveMode::TrackAggressive, DriveMode::Track,
+                                    DriveMode::Off, DriveMode::EV};
+
+std::pair<const DriveMode*, std::size_t> driveModes(CarModel model)
+{
+    if (model == CarModel::Maelstrom) return {maelstromModes, std::size(maelstromModes)};
+    if (model == CarModel::Gale) return {galeModes, std::size(galeModes)};
+    return {slimModes, std::size(slimModes)};
+}
 
 float approach(float current, float target, float change)
 {
@@ -29,14 +43,22 @@ float ratioFor(int gear, float finalDrive)
 void selectGear(CarState& car, int gear)
 {
     if (gear != car.gear) {
-        car.gear = gear;
-        car.shiftTime = 0.18f;
+        car.shiftTime = gear < 0 || car.gear < 0 ? 0.0f : 0.18f;
         car.shiftFirePending = gear > 1 && car.rpm > 3300.0f;
+        car.gear = gear;
     }
 }
 
-float updatePowertrain(CarState& car, const EngineSpec& engine, float rearDriveFraction, float throttle, float pedal, float speed,
-                       float intake, bool revving, bool handbrake, float dt)
+float launchRpm(CarModel model, const EngineSpec& engine, EngineChoice choice, float pedal)
+{
+    const float fraction = choice == EngineChoice::Joeltech ? 0.36f
+                         : model == CarModel::Gale && choice == EngineChoice::Stock ? 0.43f : 0.52f;
+    return idleRpm + pedal * (engine.torqueCurve.back().rpm - idleRpm) * fraction;
+}
+
+float updatePowertrain(CarState& car, const CarAsset& asset, const EngineSpec& engine,
+                       float rearDriveFraction, float throttle, float pedal, float speed,
+                       float intake, bool revving, bool handbrake, bool tractionControl, float dt)
 {
     car.shiftTime = std::max(0.0f, car.shiftTime - dt);
     const float frontSpeed = (car.wheels[0].angularSpeed + car.wheels[1].angularSpeed) * 0.5f;
@@ -44,18 +66,29 @@ float updatePowertrain(CarState& car, const EngineSpec& engine, float rearDriveF
     const float drivenSpeed = handbrake && rearDriveFraction < 1.0f
         ? frontSpeed : frontSpeed * (1.0f - rearDriveFraction) + rearSpeed * rearDriveFraction;
     const bool diesel = car.setup.isDiesel();
-    const float drivenRpm = std::abs(drivenSpeed * ratioFor(car.gear, engine.finalDrive)) * rpmPerRadian;
+    const float ratio = ratioFor(car.gear, engine.finalDrive);
+    const float drivenRpm = std::abs(drivenSpeed * ratio) * rpmPerRadian;
+    const float roadRpm = std::abs(speed * ratio) * rpmPerRadian / asset.wheelRadius;
     const float redlineRpm = engine.torqueCurve.back().rpm;
     const float launchClutch = std::clamp(1.0f - std::abs(speed) / 7.0f, 0.0f, 1.0f);
-    const float launchRpm = revving ? idleRpm + pedal * (redlineRpm - idleRpm) * 0.96f
-                                   : idleRpm + throttle * launchClutch * 1700.0f;
-    const float targetRpm = car.clutchDisengaged ? launchRpm : std::clamp(std::max(launchRpm, drivenRpm), idleRpm, redlineRpm);
-    car.rpm += (targetRpm - car.rpm) * (1.0f - std::exp(-12.0f * dt));
+    const float freeRpm = car.launchStaged ? launchRpm(asset.model, engine, car.setup.engine, pedal)
+                                         : idleRpm + pedal * (redlineRpm - idleRpm) * 0.96f;
+    const float minimumRpm = revving ? freeRpm : idleRpm + throttle * launchClutch * 1700.0f;
+    const float coupledRpm = std::clamp(std::max(minimumRpm, drivenRpm), idleRpm, redlineRpm);
+    const float clutchSlip = glm::smoothstep(0.0f, 0.90f, car.launchClutch);
+    const float targetRpm = car.clutchDisengaged ? freeRpm : glm::mix(coupledRpm, car.launchReleaseRpm, clutchSlip);
+    const float response = car.launchClutch > 0.0f ? 27.0f : 12.0f;
+    car.rpm += (targetRpm - car.rpm) * (1.0f - std::exp(-response * dt));
 
     if (car.automatic && car.gear > 0 && car.shiftTime == 0.0f && !handbrake && !revving) {
-        if (car.rpm >= engine.upshiftRpm && speed > 10.0f && car.gear < highestGear) {
+        // Road speed keeps wheelspin and the pause between shifts out of the gear decision.
+        const float shiftRpm = tractionControl ? car.rpm : roadRpm;
+        const float upshiftRpm = engine.upshiftRpm * (tractionControl ? 1.0f : 0.94f);
+        const bool canDownshift = car.gear > 1 && (tractionControl ||
+            roadRpm * gearRatios[car.gear - 2] / gearRatios[car.gear - 1] < engine.upshiftRpm * 0.84f);
+        if (shiftRpm >= upshiftRpm && speed > 10.0f && car.gear < highestGear) {
             selectGear(car, car.gear + 1);
-        } else if (car.rpm < engine.downshiftRpm && car.gear > 1) {
+        } else if (canDownshift && shiftRpm < engine.downshiftRpm) {
             selectGear(car, car.gear - 1);
         }
     }
@@ -67,9 +100,10 @@ float updatePowertrain(CarState& car, const EngineSpec& engine, float rearDriveF
     }
     if (engine.boostBar > 0.0f) {
         // Turbine work follows exhaust flow. Bearing/compressor losses let it coast down.
-        const float fuel = pedal * (car.shiftTime > 0.0f ? 0.08f : (revving ? 0.61f : 1.0f));
+        const float fuel = pedal * (car.shiftTime > 0.0f ? 0.08f : (revving && !car.launchStaged ? 0.61f : 1.0f));
         const float flow = std::clamp((car.rpm - idleRpm) / 1950.0f, 0.0f, 1.2f);
-        const float turbineWork = fuel * (0.22f + 2.9f * flow);
+        const float stagingLoad = car.launchStaged && diesel ? 1.55f : 1.0f;
+        const float turbineWork = fuel * (0.22f + 2.9f * flow) * stagingLoad;
         const float losses = car.turboSpeed * (0.62f + 1.95f * car.turboSpeed);
         car.turboSpeed = std::clamp(car.turboSpeed + (turbineWork - losses) * dt, 0.0f, 1.05f);
         const float compressorPressure = 2.1f * car.turboSpeed * car.turboSpeed;
@@ -84,28 +118,39 @@ float updatePowertrain(CarState& car, const EngineSpec& engine, float rearDriveF
 
     const float limiter = std::clamp((redlineRpm + 120.0f - drivenRpm) / 420.0f, 0.0f, 1.0f);
     const float engineBraking = std::clamp((drivenRpm - 1300.0f) * 0.017f, 0.0f, 80.0f);
-    const float ratio = ratioFor(car.gear, engine.finalDrive);
     const float offBoost = diesel ? 0.48f : 0.66f;
     const float charge = engine.boostBar > 0.0f
         ? glm::mix(offBoost, 1.0f, std::clamp(car.boost / engine.boostBar, 0.0f, 1.0f)) : 1.0f;
-    const float thrust = throttle * engineTorque(engine, car.rpm) * limiter * ratio * charge * intake;
+    const float thrust = throttle * engineTorque(engine, car.rpm) * limiter * ratio * charge * intake *
+                         (1.0f + 0.92f * car.launchBoost);
     const float drag = (1.0f - throttle) * std::copysign(engineBraking * std::abs(ratio), drivenSpeed);
     return (thrust - drag) * 0.90f;
 }
 
 // Torque caps model motor current and free-turbine stall torque. At speed, power limits both.
-glm::vec2 updateTurbine(CarState& car, const EngineSpec& engine, float throttle, float pedal, bool handbrake, float dt)
+glm::vec2 updateHybrid(CarState& car, const EngineSpec& engine, bool turbine, float throttle, float pedal,
+                       bool handbrake, bool aeroBraking, float dt)
 {
     const bool reverse = car.gear < 0;
-    const float coupling = !reverse && !car.clutchDisengaged && !handbrake ? 1.0f : 0.0f;
+    const float coupling = turbine && !reverse && !car.clutchDisengaged && !handbrake && !aeroBraking ? 1.0f : 0.0f;
     car.turbineCoupling += (coupling - car.turbineCoupling) * (1.0f - std::exp(-9.0f * dt));
-    const float target = reverse && !car.clutchDisengaged ? 0.0f : pedal;
-    const float rate = target > car.turbineSpool ? 0.62f : 0.29f;
-    car.turbineSpool += (target - car.turbineSpool) * (1.0f - std::exp(-rate * dt));
-    car.rpm = glm::mix(maelstromIdleRpm, maelstromMaxRpm, car.turbineSpool);
+    const float stagedSpool = pedal * launchTurbineSpool;
+    const float launchSpool = glm::mix(pedal, stagedSpool, glm::smoothstep(0.0f, 0.72f, car.launchBoost));
+    const float target = aeroBraking ? 1.0f : reverse && !car.clutchDisengaged ? 0.0f
+                                          : car.launchStaged ? stagedSpool : launchSpool;
+    if (target > car.turbineSpool) {
+        // Staging can cap the spool, but no mode can build RPM faster than full throttle.
+        const float spoolDemand = car.launchStaged ? pedal : target;
+        const float increase = (spoolDemand - car.turbineSpool) * (1.0f - std::exp(-0.62f * dt));
+        car.turbineSpool = std::min(target, car.turbineSpool + increase);
+    } else {
+        car.turbineSpool += (target - car.turbineSpool) * (1.0f - std::exp(-0.29f * dt));
+    }
+    if (!turbine) car.turbineSpool = 0.0f;
+    car.rpm = turbine ? glm::mix(maelstromIdleRpm, maelstromMaxRpm, car.turbineSpool) : 0.0f;
     const float pulseRate = glm::mix(2.4f, 36.0f, car.turbineSpool * car.turbineSpool);
     car.turbinePulsePhase = std::remainder(car.turbinePulsePhase + pulseRate * dt, tau);
-    car.engineLoad = pedal;
+    car.engineLoad = aeroBraking ? 1.0f : pedal;
     car.shiftTime = 0.0f;
     car.afterfire = 0.0f;
     car.shiftFirePending = false;
@@ -114,27 +159,69 @@ glm::vec2 updateTurbine(CarState& car, const EngineSpec& engine, float throttle,
     const float frontSpeed = std::abs((car.wheels[0].angularSpeed + car.wheels[1].angularSpeed) * 0.5f);
     const float rearSpeed = std::abs((car.wheels[2].angularSpeed + car.wheels[3].angularSpeed) * 0.5f);
     const float motorPower = maelstromMotorHp * wattsPerHorsepower;
-    const float motorStallTorque = glm::mix(1700.0f, 3150.0f, car.turbineLaunch);
+    const float motorStallTorque = glm::mix(1700.0f, 4300.0f, car.launchBoost);
     glm::vec2 torque = glm::min(glm::vec2(motorStallTorque),
                                motorPower / glm::max(glm::vec2(frontSpeed, rearSpeed), glm::vec2(1.0f)));
     const float reverseLimit = reverse ? 1.0f - glm::smoothstep(24.0f, 38.0f, std::max(frontSpeed, rearSpeed)) : 1.0f;
     torque *= throttle * reverseLimit;
     car.electricHorsepower = glm::dot(torque, glm::vec2(frontSpeed, rearSpeed)) / wattsPerHorsepower;
     if (reverse) return -torque;
+    if (!turbine) return torque;
     const float shaftPower = engineHorsepower(car.rpm, engineTorque(engine, car.rpm)) * wattsPerHorsepower;
     const float turbineTorque = std::min(7400.0f * car.turbineSpool, shaftPower * 0.90f / std::max(1.0f, rearSpeed));
-    torque.y += turbineTorque * throttle;
+    torque.y += turbineTorque * throttle * car.turbineCoupling;
     return torque;
 }
 
-float springLoad(const SuspensionState& body, const glm::vec3& hub, float staticLoad, bool rear, float springScale)
+float suspensionCompression(const SuspensionState& body, const glm::vec3& hub, const WheelState& wheel)
 {
-    const float compression = -body.heave - body.pitch * hub.x + body.roll * hub.z;
+    return wheel.groundTravel - body.heave - body.pitch * hub.x + body.roll * hub.z;
+}
+
+float springLoad(const SuspensionState& body, const glm::vec3& hub, const WheelState& wheel,
+                 float staticLoad, bool rear, float springScale, float bumpStart)
+{
+    const float compression = suspensionCompression(body, hub, wheel);
     const float compressionRate = -body.heaveRate - body.pitchRate * hub.x + body.rollRate * hub.z;
     const float springRate = (rear ? 37500.0f : 41500.0f) * springScale;
     const float damper = (rear ? 3150.0f : 3450.0f) * std::sqrt(springScale);
-    const float bumpStop = std::max(0.0f, compression - 0.065f) * 125000.0f;
+    const float bumpStop = std::max(0.0f, compression - bumpStart) * 125000.0f;
     return std::max(0.0f, staticLoad + springRate * compression + damper * compressionRate + bumpStop);
+}
+
+void limitSuspensionTravel(CarState& car, const CarAsset& asset, const CarSpec& spec, float dt)
+{
+    constexpr float bumpTravel = 0.045f;
+    auto& body = car.suspension;
+    const glm::vec3 inverseInertia{1.0f / spec.mass, 1.0f / spec.inertia.y, 1.0f / spec.inertia.z};
+    for (auto& wheel : car.wheels) wheel.bumpLoad = 0.0f;
+
+    // A fully compressed corner transfers the remaining load directly to the tire.
+    for (int iteration = 0; iteration < 6; ++iteration) {
+        for (std::size_t i = 0; i < car.wheels.size(); ++i) {
+            const auto& hub = asset.hubs[i];
+            auto& wheel = car.wheels[i];
+            const float compression = suspensionCompression(body, hub, wheel);
+            if (compression < bumpTravel - 0.001f) continue;
+            const glm::vec3 axis{1.0f, hub.x, -hub.z};
+            const glm::vec3 response = inverseInertia * axis / glm::dot(axis, inverseInertia * axis);
+            const glm::vec3 correction = response * std::max(0.0f, compression - bumpTravel);
+            body.heave += correction.x;
+            body.pitch += correction.y;
+            body.roll += correction.z;
+            const float closingSpeed = -glm::dot(axis, glm::vec3(body.heaveRate, body.pitchRate, body.rollRate));
+            const float impulseSpeed = std::max(0.0f, closingSpeed);
+            body.heaveRate += response.x * impulseSpeed;
+            body.pitchRate += response.y * impulseSpeed;
+            body.rollRate += response.z * impulseSpeed;
+            wheel.bumpLoad += response.x * impulseSpeed * spec.mass / dt;
+        }
+    }
+    for (std::size_t i = 0; i < car.wheels.size(); ++i) {
+        auto& wheel = car.wheels[i];
+        body.heave += std::max(0.0f, suspensionCompression(body, asset.hubs[i], wheel) - bumpTravel);
+        wheel.load += wheel.bumpLoad;
+    }
 }
 
 glm::vec2 limitTireForce(glm::vec2 force, float magnitude, float grip, bool locked, float donut)
@@ -143,7 +230,7 @@ glm::vec2 limitTireForce(glm::vec2 force, float magnitude, float grip, bool lock
         const float gripFraction = grip / magnitude;
         const float longitudinalShare = force.x * force.x / (magnitude * magnitude);
         const float slidingGrip = locked ? 1.0f
-            : 1.0f - 0.22f * (1.0f - gripFraction) * glm::mix(longitudinalShare, 1.0f, donut);
+            : 1.0f - glm::mix(0.12f, 0.48f, donut) * (1.0f - gripFraction) * glm::mix(longitudinalShare, 1.0f, donut);
         force *= gripFraction * slidingGrip;
     }
     return force;
@@ -152,7 +239,7 @@ glm::vec2 limitTireForce(glm::vec2 force, float magnitude, float grip, bool lock
 glm::vec3 tireForce(WheelState& wheel, const glm::vec3& direction, const glm::vec3& contactVelocity,
                    float radius, float load, float nominalLoad, float surfaceGrip, float lateralGrip,
                    float lateralStiffness, float driveTorque,
-                   float tractionSlip, float extraSlipSpeed, float brakeTorque, bool locked, float donut, float dt)
+                   float tractionSlip, float brakeTorque, bool absEnabled, bool locked, float donut, float dt)
 {
     const glm::vec3 side = glm::cross(direction, up);
     const float forwardSpeed = glm::dot(contactVelocity, direction);
@@ -167,11 +254,14 @@ glm::vec3 tireForce(WheelState& wheel, const glm::vec3& direction, const glm::ve
     const float grip = surfaceGrip * load * (locked ? 0.78f : longitudinalGrip);
     // Scale lateral demand into the longitudinal force units used by the combined-slip limit.
     const float lateralScale = locked ? 1.0f : glm::mix((lateralGrip - loadSensitivity) / longitudinalGrip, 1.0f, donut);
-    const float corneringStiffness = glm::mix(lateralStiffness * load, 38000.0f * stiffnessScale, donut);
+    const float corneringStiffness = glm::mix(lateralStiffness * load, 7000.0f * stiffnessScale, donut);
     const float lateralForce = -corneringStiffness * std::atan2(sideSpeed, slipReference) / lateralScale;
     if (tractionSlip > 0.0f && driveTorque != 0.0f) {
         const float driveSign = std::copysign(1.0f, driveTorque);
-        const float targetSlipSpeed = driveSign * (tractionSlip * slipReference + extraSlipSpeed);
+        const float corneringForce = std::min(std::abs(lateralForce), grip) * 0.92f;
+        const float forwardGrip = std::sqrt(std::max(0.0f, grip * grip - corneringForce * corneringForce));
+        const float targetSlipSpeed = driveSign * std::min(tractionSlip * slipReference,
+                                                            forwardGrip / std::max(1.0f, longStiffness));
         const float targetSpin = (forwardSpeed + targetSlipSpeed) / radius;
         const glm::vec2 targetDemand{longStiffness * targetSlipSpeed, lateralForce};
         const float targetForce = limitTireForce(targetDemand, glm::length(targetDemand), grip, false, donut).x;
@@ -181,6 +271,15 @@ glm::vec3 tireForce(WheelState& wheel, const glm::vec3& direction, const glm::ve
     }
 
     float freeSpin = wheel.angularSpeed + driveTorque * dt / wheelInertia;
+    if (absEnabled && !locked && brakeTorque > 0.0f && std::abs(forwardSpeed) > 1.8f) {
+        const float travelSign = std::copysign(1.0f, forwardSpeed);
+        const float slipSpeed = -travelSign * std::min(0.16f * slipReference, grip / std::max(1.0f, longStiffness));
+        const float targetSpin = (forwardSpeed + slipSpeed) / radius;
+        const glm::vec2 targetDemand{longStiffness * slipSpeed, lateralForce};
+        const float targetForce = limitTireForce(targetDemand, glm::length(targetDemand), grip, false, donut).x;
+        const float brakeLimit = travelSign * ((freeSpin - targetSpin) * wheelInertia / dt - targetForce * radius);
+        brakeTorque = std::min(brakeTorque, std::max(0.0f, brakeLimit));
+    }
     freeSpin = approach(freeSpin, 0.0f, brakeTorque * dt / wheelInertia);
 
     // Solve longitudinal tire and wheel inertia coupling implicitly to stay stable near zero speed.
@@ -202,6 +301,36 @@ glm::vec3 tireForce(WheelState& wheel, const glm::vec3& direction, const glm::ve
 }
 
 } // namespace
+
+DriveMode driveMode(CarModel model, const CarState& car)
+{
+    const auto [modes, count] = driveModes(model);
+    return modes[car.driveModeIndex < count ? car.driveModeIndex : 0];
+}
+
+std::string_view driveModeName(DriveMode mode)
+{
+    switch (mode) {
+    case DriveMode::Street: return "Street";
+    case DriveMode::Comfort: return "Comfort";
+    case DriveMode::Track: return "Track";
+    case DriveMode::Derelict: return u8"derel\u00edct";
+    case DriveMode::Off: return "Off";
+    case DriveMode::EV: return "EV";
+    case DriveMode::TrackAggressive: return "Track (Aggressive)";
+    }
+    return {};
+}
+
+void cycleDriveMode(CarModel model, CarState& car)
+{
+    car.driveModeIndex = (car.driveModeIndex + 1) % driveModes(model).second;
+}
+
+bool electricOnly(CarModel model, const CarState& car)
+{
+    return model == CarModel::Maelstrom && driveMode(model, car) == DriveMode::EV;
+}
 
 glm::vec3 forward(float heading)
 {
@@ -296,7 +425,12 @@ void drive(CarState& car, const CarAsset& asset, const DriveInput& input, float 
     const CarSpec& spec = carSpec(asset.model);
     const EngineSpec& engine = engineSpec(asset.model, car.setup.engine);
     const bool maelstrom = asset.model == CarModel::Maelstrom;
-    const bool turbine = isTurbine(asset.model, car.setup.engine);
+    const DriveMode mode = driveMode(asset.model, car);
+    const bool assists = mode == DriveMode::Street || mode == DriveMode::Comfort || mode == DriveMode::EV;
+    const bool absEnabled = assists || mode == DriveMode::Track || mode == DriveMode::TrackAggressive;
+    const bool ev = mode == DriveMode::EV;
+    const bool turbine = isTurbine(asset.model, car.setup.engine) && !ev;
+    const bool hybridDrive = turbine || ev;
     const glm::vec3 direction = forward(car.heading);
     const glm::vec3 side = glm::cross(direction, up);
     const float forwardSpeed = glm::dot(car.velocity, direction);
@@ -305,13 +439,14 @@ void drive(CarState& car, const CarAsset& asset, const DriveInput& input, float 
 
     constexpr float reverseThreshold = 0.6f;
     const bool clutchWasOpen = car.clutchDisengaged;
+    const bool wasLaunchStaged = car.launchStaged;
     car.launchStaged = input.launch && speed < 1.5f;
     car.clutchDisengaged = input.clutch || car.launchStaged;
     const float requestedThrottle = input.launch && !car.launchStaged ? 0.0f : input.throttle;
     if (car.launchStaged && speed < reverseThreshold) selectGear(car, 1);
     const bool oppositeGear = !car.clutchDisengaged && requestedThrottle * static_cast<float>(car.gear) < 0.0f;
-    const bool directionBrake = !car.clutchDisengaged && (requestedThrottle * forwardSpeed < -reverseThreshold ||
-                                (oppositeGear && speed >= reverseThreshold));
+    const bool directionBrake = oppositeGear && std::abs(forwardSpeed) >= reverseThreshold &&
+                                requestedThrottle * forwardSpeed < 0.0f;
     const bool serviceBrake = input.serviceBrake || directionBrake || car.launchStaged;
     car.brakeLights = serviceBrake || input.handbrake;
     if (oppositeGear && !serviceBrake) {
@@ -321,24 +456,38 @@ void drive(CarState& car, const CarAsset& asset, const DriveInput& input, float 
     const float throttle = !car.clutchDisengaged && !serviceBrake && gearMatches ? std::abs(requestedThrottle) : 0.0f;
     const bool revving = car.clutchDisengaged || (speed < 2.0f && (input.serviceBrake || input.handbrake));
     const float pedal = revving ? std::max(0.0f, requestedThrottle) : throttle;
+    if (throttle == 0.0f || input.handbrake || car.gear < 0) {
+        car.launchBoost = 0.0f;
+        car.launchClutch = 0.0f;
+    } else if (clutchWasOpen && (wasLaunchStaged || (turbine && speed < 4.0f && car.turbineSpool > 0.68f))) {
+        const float readiness = turbine ? glm::smoothstep(0.10f, launchTurbineSpool * 0.95f, car.turbineSpool)
+            : ev ? 1.0f : glm::smoothstep(idleRpm,
+                launchRpm(asset.model, engine, car.setup.engine, throttle) * 0.95f, car.rpm);
+        car.launchBoost = throttle * readiness;
+        if (!hybridDrive) {
+            car.launchReleaseRpm = car.rpm;
+            car.launchClutch = readiness;
+        }
+        car.shiftTime = 0.0f;
+    } else {
+        car.launchBoost *= std::exp((hybridDrive ? -3.4f : -1.8f) * dt);
+        const float engagementTime = asset.model == CarModel::Gale && car.setup.engine == EngineChoice::Stock ? 0.18f : 0.32f;
+        car.launchClutch = std::max(0.0f, car.launchClutch - dt / engagementTime);
+    }
     glm::vec3 jetForce(0.0f);
     float jetPitch = 0.0f;
     float jetRoll = 0.0f;
     float jetYaw = 0.0f;
-    glm::vec2 turbineDrive(0.0f);
+    glm::vec2 hybridTorque(0.0f);
     car.electricHorsepower = 0.0f;
-    if (turbine) {
-        car.turbineLaunch = (throttle > 0.0f && !input.handbrake)
-            ? car.turbineLaunch * std::exp(-5.0f * dt) : 0.0f;
-        if (clutchWasOpen && !car.clutchDisengaged && !input.handbrake && car.gear > 0 &&
-            car.turbineCoupling < 0.75f && car.turbineSpool > 0.68f) {
+    if (hybridDrive) {
+        if (turbine && clutchWasOpen && !car.clutchDisengaged && !input.handbrake && car.gear > 0 &&
+            car.turbineCoupling < 0.75f && (wasLaunchStaged || car.turbineSpool > 0.68f)) {
             ++car.turbineEngagements;
-            if (speed < 4.0f) {
-                car.turbineLaunch = throttle * glm::smoothstep(0.68f, 0.93f, car.turbineSpool);
-            }
         }
-        turbineDrive = updateTurbine(car, engine, throttle, pedal, input.handbrake, dt);
-        if (!asset.gasolineExhaust.empty()) {
+        const bool aeroBraking = turbine && mode == DriveMode::TrackAggressive && serviceBrake && forwardSpeed > 2.0f;
+        hybridTorque = updateHybrid(car, engine, turbine, throttle, pedal, input.handbrake, aeroBraking, dt);
+        if (turbine && !asset.gasolineExhaust.empty()) {
             const glm::vec3 thrustScale = glm::vec3(1900.0f, 22000.0f, 1900.0f) *
                                          (car.turbineExhaustFlow() / static_cast<float>(asset.gasolineExhaust.size()));
             for (const auto& outlet : asset.gasolineExhaust) {
@@ -354,7 +503,8 @@ void drive(CarState& car, const CarAsset& asset, const DriveInput& input, float 
     }
 
     // Near-full throttle and steering in first gear request a low-speed donut.
-    const float donut = !maelstrom && spec.rearDriveFraction == 1.0f && car.gear == 1 && input.steering * car.yawRate >= 0.0f
+    const float donut = !assists && !maelstrom && spec.rearDriveFraction == 1.0f && car.gear == 1 &&
+                        input.steering * car.yawRate >= 0.0f
         ? std::clamp((throttle - 0.82f) / 0.18f, 0.0f, 1.0f) *
           std::clamp((std::abs(input.steering) - 0.82f) / 0.18f, 0.0f, 1.0f) *
           std::clamp((10.0f - speed) / 4.0f, 0.0f, 1.0f)
@@ -378,35 +528,41 @@ void drive(CarState& car, const CarAsset& asset, const DriveInput& input, float 
         // Ease off the front lock as the rear swings out to keep the circle steady.
         const float outwardSpeed = glm::dot(car.velocity, side) * std::copysign(1.0f, input.steering);
         const float slideAngle = std::atan2(outwardSpeed, std::max(0.5f, forwardSpeed));
-        const float donutLock = std::max(-0.35f, 0.54f - 2.0f * std::max(0.0f, slideAngle - 0.15f));
+        const float donutLock = std::max(-0.35f, 0.54f - 2.18f * std::max(0.0f, slideAngle - 0.15f));
         steeringTarget += (input.steering * donutLock - steeringTarget) * donut;
     }
     car.steering = approach(car.steering, steeringTarget, 2.5f * dt);
 
-    const float driftAllowance = !maelstrom && spec.rearDriveFraction == 1.0f && car.gear > 0
-        ? std::clamp((throttle - 0.75f) * 4.0f, 0.0f, 1.0f) *
-          std::clamp((std::abs(input.steering) - 0.35f) * 2.0f, 0.0f, 1.0f) *
-          std::clamp((speed - 3.0f) / 4.0f, 0.0f, 1.0f)
-        : 0.0f;
-    const float tractionSlip = throttle > 0.0f ? 0.10f + 0.18f * driftAllowance + 0.07f * car.turbineLaunch : 0.0f;
-    const float donutSlipSpeed = 12.0f * donut;
-    // Blend into the high-slip tire response for the existing low-speed donut control.
+    const float launchSlip = hybridDrive ? 0.085f : 0.14f;
+    const float tractionSlip = throttle > 0.0f && (assists || car.launchClutch > 0.0f)
+        ? 0.085f + launchSlip * car.launchBoost : 0.0f;
     const float donutHandling = std::min(1.0f, 2.0f * donut);
+    // Correct yaw with an outside front brake during oversteer or an inside rear brake during understeer.
+    float stabilityBrake = 0.0f;
+    bool stabilizeRear = false;
+    if (assists && !input.handbrake && std::abs(forwardSpeed) > 3.0f) {
+        const float expectedYaw = forwardSpeed * std::tan(steeringTarget) / wheelbase;
+        const float yawError = car.yawRate - expectedYaw;
+        const float slideError = approach(rearTravelAngle, 0.0f, 0.055f);
+        const float yawCorrection = 2.7f * slideError - 1.6f * approach(yawError, 0.0f, 0.20f);
+        stabilityBrake = std::clamp(yawCorrection, -1.0f, 1.0f) * glm::smoothstep(3.0f, 8.0f, std::abs(forwardSpeed));
+        stabilizeRear = yawError * expectedYaw < 0.0f && std::abs(rearTravelAngle) < 0.12f;
+    }
     float rearDriveFraction = spec.rearDriveFraction;
     if (spec.onDemandAwd) {
         const float frontSpeed = (car.wheels[0].angularSpeed + car.wheels[1].angularSpeed) * 0.5f;
         const float rearSpeed = (car.wheels[2].angularSpeed + car.wheels[3].angularSpeed) * 0.5f;
         const float frontOverspeed = (frontSpeed - rearSpeed) * asset.wheelRadius *
                                      std::copysign(1.0f, input.throttle);
-        const float demand = glm::smoothstep(0.45f, 1.0f, throttle);
+        const float demand = glm::smoothstep(0.45f, 1.0f, car.launchStaged ? pedal : throttle);
         const float slip = glm::smoothstep(0.15f, 1.4f, frontOverspeed) * glm::smoothstep(0.0f, 0.4f, throttle);
         const float target = std::max(demand, slip) * spec.rearDriveFraction;
         car.rearDriveFraction = approach(car.rearDriveFraction, target, dt * 3.5f);
         rearDriveFraction = car.rearDriveFraction;
     }
-    const float driveTorque = turbine ? 0.0f :
-        updatePowertrain(car, engine, rearDriveFraction, throttle, pedal, forwardSpeed,
-                         intakeMultiplier(asset.model, car.setup), revving, input.handbrake, dt);
+    const float driveTorque = hybridDrive ? 0.0f :
+        updatePowertrain(car, asset, engine, rearDriveFraction, throttle, pedal, forwardSpeed,
+                         intakeMultiplier(asset.model, car.setup), revving, input.handbrake, assists, dt);
 
     const float weight = spec.mass * gravity;
     const float frontStaticLoad = -asset.hubs[2].x / wheelbase * weight;
@@ -427,23 +583,34 @@ void drive(CarState& car, const CarAsset& asset, const DriveInput& input, float 
         const float surfaceGrip = groundGrip(groundContact(course, camp, car.position + patch, asset.groundHeight).surface);
         const glm::vec3 wheelDirection = rear ? direction : forward(car.heading + frontWheelSteering(asset, i, car.steering));
         const float staticLoad = (rear ? weight - frontStaticLoad : frontStaticLoad) * 0.5f;
-        const float load = springLoad(car.suspension, hub, staticLoad, rear, spec.springScale);
-        car.wheels[i].load = load;
-        const float brakeTorque = serviceBrake ? (rear ? 880.0f : 1500.0f) * (maelstrom ? 1.65f : 1.0f) : 0.0f;
+        auto& wheel = car.wheels[i];
+        const float springForce = springLoad(car.suspension, hub, wheel, staticLoad, rear, spec.springScale,
+                                             maelstrom ? 0.030f : 0.065f);
+        float brakeTorque = serviceBrake ? (rear ? 880.0f : 1560.0f) * (maelstrom ? 1.65f : 1.0f) : 0.0f;
+        if (rear == stabilizeRear && stabilityBrake != 0.0f) {
+            const float correction = std::abs(stabilityBrake);
+            if (hub.z * stabilityBrake * forwardSpeed < 0.0f) {
+                brakeTorque = std::max(brakeTorque, correction * 850.0f);
+            } else {
+                brakeTorque *= 1.0f - 0.70f * correction;
+            }
+        }
         const float axleDriveFraction = rear ? rearDriveFraction : 1.0f - rearDriveFraction;
-        const float axleTorque = turbine ? turbineDrive[static_cast<int>(rear)] : driveTorque * axleDriveFraction;
+        const float axleTorque = hybridDrive ? hybridTorque[static_cast<int>(rear)] : driveTorque * axleDriveFraction;
         // Give the rear tires reserve so the front starts to push before the rear steps out.
         const float lateralGrip = spec.frontLateralGrip + (rear ? 0.17f : 0.0f);
-        const glm::vec3 force = tireForce(car.wheels[i], wheelDirection, contactVelocity, asset.wheelRadius,
-                                        load, nominalLoad, surfaceGrip, lateralGrip,
-                                        rear ? 18.0f : 16.0f, axleTorque * 0.5f,
-                                        tractionSlip, rear ? donutSlipSpeed : 0.0f,
-                                        brakeTorque, rear && input.handbrake, donutHandling, dt);
+        const float wheelTorque = axleTorque * 0.5f * (1.0f - 0.50f * std::abs(stabilityBrake));
+        const glm::vec3 force = tireForce(wheel, wheelDirection, contactVelocity, asset.wheelRadius,
+                                        springForce + wheel.bumpLoad, nominalLoad, surfaceGrip, lateralGrip,
+                                        rear ? 21.0f : 18.0f, wheelTorque, tractionSlip,
+                                        brakeTorque, absEnabled,
+                                        rear && input.handbrake, rear ? donutHandling : 0.0f, dt);
+        wheel.load = springForce;
         tireForces += force;
         yawTorque += glm::cross(offset, force).y;
-        verticalForce += load;
-        pitchTorque += hub.x * load;
-        rollTorque -= hub.z * load;
+        verticalForce += springForce;
+        pitchTorque += hub.x * springForce;
+        rollTorque -= hub.z * springForce;
     }
 
     // Forces at the contact patches also pitch and roll the sprung body about its center of gravity.
@@ -467,7 +634,9 @@ void drive(CarState& car, const CarAsset& asset, const DriveInput& input, float 
     }
     car.velocity += acceleration * dt;
     car.yawRate += yawTorque / spec.inertia.x * dt;
-    if (throttle == 0.0f && (serviceBrake || glm::length(glm::vec2(jetForce.x, jetForce.z)) < 25.0f) &&
+    const bool levelGround = !camp || glm::dot(car.groundSlope, car.groundSlope) < 0.0001f;
+    if (throttle == 0.0f && (serviceBrake || input.handbrake ||
+        (levelGround && glm::length(glm::vec2(jetForce.x, jetForce.z)) < 25.0f)) &&
         glm::dot(car.velocity, car.velocity) < 0.0025f && std::abs(car.yawRate) < 0.025f) {
         car.velocity = glm::vec3(0.0f);
         car.yawRate = 0.0f;
@@ -478,4 +647,5 @@ void drive(CarState& car, const CarAsset& asset, const DriveInput& input, float 
         camp->collide(car.position, car.velocity);
         placeOnCampSurface(car, asset, *camp);
     }
+    if (maelstrom) limitSuspensionTravel(car, asset, spec, dt);
 }
