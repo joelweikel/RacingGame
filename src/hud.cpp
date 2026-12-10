@@ -311,6 +311,25 @@ UiBox driveModeButton(const UiDraw& ui)
     return {view.x + 24.0f, view.y + 93.0f, 218.0f, 34.0f};
 }
 
+void drawLapTimes(UiDraw& ui, const LapTimes& times)
+{
+    const auto format = [](double time) -> std::string {
+        if (time <= 0.0) return "--:--.---";
+        const auto ms = static_cast<long long>(std::llround(time * 1000.0));
+        const auto seconds = std::to_string(100 + (ms / 1000) % 60).substr(1);
+        const auto fraction = std::to_string(1000 + ms % 1000).substr(1);
+        return std::to_string(ms / 60000) + ":" + seconds + "." + fraction;
+    };
+    const auto view = ui.viewportBounds();
+    const float x = view.x + view.w - 234.0f, y = view.y + 24.0f;
+    frame(ui, {x, y, 210, 73}, 10, false);
+    ui.text("LAST LAP", {x + 12, y + 12}, 16, muted);
+    ui.text("FASTEST LAP", {x + 12, y + 42}, 16, muted);
+    const auto last = format(times.last), fastest = format(times.fastest);
+    ui.text(last, {x + 197 - ui.measure(last, 22, display), y + 8}, 22, white, display);
+    ui.text(fastest, {x + 197 - ui.measure(fastest, 22, display), y + 38}, 22, white, display);
+}
+
 void drawHud(UiDraw& ui, const CarState& car, CarModel model, std::string_view course,
              std::string_view pauseKey, bool active, float time, bool modeHovered)
 {

@@ -231,9 +231,10 @@ void TireEffects::shiftOrigin(const glm::vec3& shift)
 
 void TireEffects::update(const CarAsset& asset, const CarState& car, float dt, const CampWorld* camp, Course course)
 {
+    const bool zone = course == Course::MmorpZone;
     const glm::vec3 front = forward(car.heading);
     const glm::vec3 side = glm::cross(front, up);
-    const glm::mat3 ground = camp ? campGroundFrame(car) : glm::mat3(front, up, side);
+    const glm::mat3 ground = camp || zone ? campGroundFrame(car) : glm::mat3(front, up, side);
     const float markWidth = std::max(0.065f, asset.wheelHalfWidth * 0.95f);
 
     for (Smoke& puff : smoke_) {
@@ -253,7 +254,7 @@ void TireEffects::update(const CarAsset& asset, const CarState& car, float dt, c
                               : (car.afterfire > 0.0f && asset.model != CarModel::Maelstrom ? 1.0f : 0.0f);
     const auto& outlets = car.setup.isDiesel() ? asset.dieselExhaust : asset.gasolineExhaust;
     if (exhaust > 0.0f && !outlets.empty()) {
-        const auto model = bodyTransform(asset, car, vehicleTransform(asset, car, camp != nullptr));
+        const auto model = bodyTransform(asset, car, vehicleTransform(asset, car, camp || zone));
         exhaustCredit_ += exhaust * (jet ? 23.0f : diesel ? 56.0f : 110.0f) * dt;
         while (exhaustCredit_ >= 1.0f) {
             exhaustCredit_ -= 1.0f;
@@ -290,7 +291,8 @@ void TireEffects::update(const CarAsset& asset, const CarState& car, float dt, c
     }
 
     const auto onAsphalt = [&](const glm::vec3& p) {
-        return groundContact(course, camp, p, asset.groundHeight).surface == GroundSurface::Asphalt;
+        const auto contact = groundContact(course, camp, p, asset.groundHeight);
+        return contact.supported && contact.surface == GroundSurface::Asphalt;
     };
     for (std::size_t i = 0; i < car.wheels.size(); ++i) {
         Emitter& emitter = emitters_[i];
@@ -298,7 +300,12 @@ void TireEffects::update(const CarAsset& asset, const CarState& car, float dt, c
         const glm::vec3 offset = ground * glm::vec3(asset.hubs[i].x, car.wheels[i].groundTravel, asset.hubs[i].z);
         glm::vec3 contact = car.position + offset;
         const auto groundPatch = groundContact(course, camp, contact, asset.groundHeight);
-        contact.y = groundPatch.height + (camp ? 0.022f : 0.004f);
+        if (!groundPatch.supported || (zone && !car.grounded)) {
+            emitter.marking = false;
+            emitter.smokeCredit = 0.0f;
+            continue;
+        }
+        contact.y = groundPatch.height + (camp || zone ? 0.022f : 0.004f);
         const bool paved = groundPatch.surface == GroundSurface::Asphalt;
         const glm::vec3 hubVelocity = car.velocity + glm::cross(up * car.yawRate, offset);
         const float rollingDust = glm::smoothstep(1.5f, 22.0f, glm::length(hubVelocity));

@@ -1,4 +1,5 @@
 #include "camp.hpp"
+#include "mmorp_zone.hpp"
 #include "camp_trees.hpp"
 #include "driving.hpp"
 
@@ -123,6 +124,7 @@ double CampWorld::height(double x, double z, double offset) const
 GroundContact groundContact(Course course, const CampWorld* camp, const glm::vec3& position, float groundHeight)
 {
     if (camp) return camp->surface(position);
+    if (course == Course::MmorpZone) return zoneSurface(position);
     if (course == Course::DustlineOval) {
         const glm::vec2 turn(std::max(0.0f, std::abs(position.x) - ovalStraightHalfLength), position.z - ovalTurnRadius);
         if (std::abs(glm::length(turn) - ovalTurnRadius) >= ovalRoadHalfWidth) {

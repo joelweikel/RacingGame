@@ -25,7 +25,7 @@ FetchContent_MakeAvailable(glm cgltf nlohmann_json stb miniaudio)
 add_executable(RacingGame
     src/main.cpp src/car.cpp src/driving.cpp src/renderer.cpp src/hud.cpp src/tire_effects.cpp src/lighting.cpp
     src/audio.cpp src/engine_sound.cpp src/controls.cpp src/menu.cpp src/ui_draw.cpp src/camp.cpp
-    src/grass_renderer.cpp src/camp_trees.cpp src/scenery_quality.cpp)
+    src/grass_renderer.cpp src/camp_trees.cpp src/scenery_quality.cpp src/mmorp_zone.cpp src/lap_timer.cpp)
 target_compile_features(RacingGame PRIVATE cxx_std_17)
 target_include_directories(RacingGame SYSTEM PRIVATE "${cgltf_SOURCE_DIR}" "${stb_SOURCE_DIR}" "${miniaudio_SOURCE_DIR}")
 target_link_libraries(RacingGame PRIVATE glm::glm nlohmann_json::nlohmann_json)
@@ -49,7 +49,8 @@ set(audio_assets
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/gale-6040.wav"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/gale-7252.wav"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/tire-squeal.wav")
-set(game_assets "${car_asset}" ${gale_asset} ${ui_assets} ${audio_assets} "${audio_credits}")
+set(game_assets "${car_asset}" ${gale_asset} ${ui_assets} ${audio_assets} "${audio_credits}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/mmorp-zone.glb")
 if(EMSCRIPTEN)
     set(web_shell "${CMAKE_CURRENT_SOURCE_DIR}/web/shell.html")
     set_target_properties(RacingGame PROPERTIES OUTPUT_NAME index SUFFIX ".html")
@@ -114,6 +115,7 @@ add_dependencies(RacingGame racing_assets)
 enable_testing()
 add_test(NAME native_smoke COMMAND RacingGame --smoke-test)
 add_test(NAME camp_smoke COMMAND RacingGame --smoke-test --camp)
+add_test(NAME mmorp_zone_smoke COMMAND RacingGame --smoke-test --mmorp-zone)
 if(gale_asset)
     add_test(NAME gale_smoke COMMAND RacingGame --smoke-test --gale)
     add_test(NAME slim_cruiser_smoke COMMAND RacingGame --smoke-test --slim-cruiser)

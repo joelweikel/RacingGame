@@ -711,6 +711,18 @@ CarAsset loadCar(const std::filesystem::path& path, CarModel model)
     return readCar(*GltfFile(path).data, model);
 }
 
+std::array<std::vector<MeshPart>, 3> loadZoneCharacters(const std::filesystem::path& path)
+{
+    const auto file = GltfFile(path);
+    std::array<std::vector<MeshPart>, 3> characters;
+    constexpr std::array names{"MMORP", "Level2", "Level3"};
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        const auto& node = meshNode(*file.data, names[i]);
+        characters[i] = readMesh(node, nodeTransform(node), {0.35f, 0.70f, 0.86f});
+    }
+    return characters;
+}
+
 std::vector<CarModel> availableCars(const std::filesystem::path& assets)
 {
     std::vector<CarModel> models{CarModel::SlimRider};

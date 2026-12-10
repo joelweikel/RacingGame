@@ -4,6 +4,8 @@ static const float Pi = 3.14159265359;
 static const uint NoTexture = 0xffffffff;
 static const uint Foliage = 3;
 static const uint Autobahn = 3;
+static const uint MmorpZone = 4;
+static const uint ZoneRoad = 4;
 
 struct Instance {
     float4 color;   // albedo, thin headlight lens flag
@@ -28,6 +30,7 @@ cbuffer View : register(b0) {
     float4 oval;
     float4 autobahn;
     float4 autobahnOrigin;
+    float4 zone; // road length, half-width, animation time
     uint4 frame; // width, height, random seed, history mode
     uint4 mode;  // course, studio, current guide bank, samples per pixel
 };
@@ -183,6 +186,13 @@ float3 Environment(float3 ray) {
                      0.76 * StudioPanel(ray, fillDirection, float3(1, 0, 0), float2(0.92, 0.16));
         return studio + key * float3(3.6, 3.8, 4.0) + fill * float3(1.75, 2.02, 2.38);
     }
+    if (mode.x == MmorpZone) {
+        float horizon = exp(-3.4 * abs(ray.y + 0.11));
+        float rift = pow(saturate(dot(ray, sunNight.xyz)), 8);
+        float tint = 0.5 + 0.5 * sin(ray.x * 3.3 + ray.z * 5.7 + ray.y * 4.4);
+        float3 ambient = lerp(float3(0.071, 0.029, 0.17), float3(0.021, 0.20, 0.18), tint);
+        return ambient * (0.55 + 0.45 * horizon) + float3(0.08, 0.26, 0.16) * rift;
+    }
     float height = max(ray.y, 0);
     float below = smoothstep(0, 0.34, -ray.y);
     float nearSun = pow(saturate(dot(ray, sunNight.xyz)), 7);
@@ -224,9 +234,40 @@ float3 AutobahnAlbedo(float2 p, float aa) {
     return lerp(verge, lerp(pavement, float3(0.63, 0.64, 0.62), max(edgeLines, laneLine)), paved);
 }
 
+float3 ZoneTint(float phase, float across, float lookY) {
+    float prism = 0.5 + 0.5 * sin(phase * 5.0 + lookY * 3.8 + across * 0.14);
+    return lerp(float3(0.40, 0.12, 0.73), float3(0.065, 0.64, 0.65), prism);
+}
+
+float3 ZoneAlbedo(float2 uv, float aa) {
+    float s = uv.x > 0.5 * zone.x ? uv.x - zone.x : uv.x;
+    float checker = frac((floor(uv.y * 2.55) + floor(s * 4.5)) * 0.5) * 2;
+    float start = 1 - smoothstep(0.44, 0.44 + aa, abs(s));
+    float outer = smoothstep(zone.y - 0.46 - aa, zone.y - 0.46 + aa, abs(uv.y));
+    float phase = uv.x * (2 * Pi / zone.x);
+    float3 base = lerp(float3(0.024, 0.028, 0.054), ZoneTint(phase, uv.y, 0), 0.15) * (1 + 0.32 * outer);
+    return lerp(base, lerp(float3(0.08, 0.13, 0.18), float3(0.74, 0.92, 0.96), checker), start);
+}
+
+float3 EmittedLight(Instance item, Hit hit, float3 view) {
+    if (item.geometry.w != ZoneRoad) return item.emission.rgb;
+    float2 uv = hit.uv;
+    float aa = max(0.015, hit.t * 0.0014);
+    float phase = uv.x * (2 * Pi / zone.x);
+    float frequency = floor(zone.x / 9.0 + 0.5) / zone.x;
+    float dash = 1 - smoothstep(0.16, 0.16 + aa * frequency, abs(frac(uv.x * frequency + 0.5) - 0.5));
+    float lane = RoadPaint(uv.y, 0.045, aa) * dash;
+    float edge = RoadPaint(abs(uv.y) - zone.y + 0.22, 0.078, aa);
+    float pulse = pow(0.5 + 0.5 * cos(phase * 24 - zone.z * 1.45), 7);
+    float3 tint = ZoneTint(phase, uv.y, view.y);
+    float face = lerp(0.17, 1.0, smoothstep(-0.25, 0.65, hit.normal.y));
+    return face * (ZoneAlbedo(uv, aa) * 0.65 + tint * (0.65 * lane + (1.50 + 0.90 * pulse) * edge));
+}
+
 float3 Albedo(Instance item, float3 position, float2 uv, float distance) {
     float3 color = item.color.rgb * TextureColor(item, uv).rgb;
     float aa = max(0.025, distance * 0.0014);
+    if (item.geometry.w == ZoneRoad) return ZoneAlbedo(uv, aa);
     if (mode.x == Autobahn && (item.geometry.w == 1 || item.geometry.w == 2)) return AutobahnAlbedo(position.xz, aa);
     if (item.geometry.w == 2) {
         float2 p = position.xz * 0.006135923;
@@ -317,7 +358,10 @@ float3 LitSurface(Bsdf material, float3 position, float3 normal, float3 geometri
 
 float3 Direct(Bsdf material, float3 position, float3 normal, float3 geometric, float3 view, inout uint seed) {
     float3 light = 0;
-    if (!mode.y && (!sunNight.w || mode.x == 2 || mode.x == Autobahn)) {
+    if (mode.x == MmorpZone) {
+        light += LitSurface(material, position, normal, geometric, view, sunNight.xyz, eyeDistance.w) *
+                 float3(0.15, 0.33, 0.28);
+    } else if (!mode.y && (!sunNight.w || mode.x == 2 || mode.x == Autobahn)) {
         float3 direction = Around(sunNight.xyz, lerp(0.9998, 1, Random(seed)), 2 * Pi * Random(seed));
         float3 response = LitSurface(material, position, normal, geometric, view, direction, eyeDistance.w);
         light += response * (sunNight.w ? float3(0.50, 0.68, 1.05) : float3(3.7, 3.25, 2.65));
@@ -375,7 +419,7 @@ float3 TraceSample(float3 origin, float3 direction, Hit primary, uint seed) {
         float3 normal = front ? hit.normal : -hit.normal;
         float3 albedo = Albedo(item, position, hit.uv, hit.t);
         if (dot(direction, normal) > -0.001) normal = geometric;
-        color += throughput * item.emission.rgb;
+        color += throughput * EmittedLight(item, hit, -direction);
         if (item.color.w > 0) {
             // A thin cover transmits straight through and keeps reflection bounded at grazing angles.
             float reflectance = min(Fresnel(0.038, dot(-direction, normal)).x, 0.19);
@@ -386,7 +430,7 @@ float3 TraceSample(float3 origin, float3 direction, Hit primary, uint seed) {
             if (Intersect(position + geometric * 0.003, reflected, eyeDistance.w, false, reflectedHit)) {
                 Instance reflectedItem = instances[reflectedHit.instance];
                 float3 reflectedPoint = position + reflected * reflectedHit.t;
-                reflection = reflectedItem.emission.rgb +
+                reflection = EmittedLight(reflectedItem, reflectedHit, -reflected) +
                     Albedo(reflectedItem, reflectedPoint, reflectedHit.uv, reflectedHit.t) * Environment(reflectedHit.normal);
             }
             color += throughput * reflectance * reflection;

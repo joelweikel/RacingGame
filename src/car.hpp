@@ -138,3 +138,4 @@ inline constexpr float intakeTorqueMultiplier = 1.03f;
 std::vector<CarModel> availableCars(const std::filesystem::path& assets);
 CarAsset loadCar(const std::filesystem::path& path, CarModel model = CarModel::SlimRider);
 CarAsset loadGameCar(const std::filesystem::path& assets, CarModel model);
+std::array<std::vector<MeshPart>, 3> loadZoneCharacters(const std::filesystem::path& path);

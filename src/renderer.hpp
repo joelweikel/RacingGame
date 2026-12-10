@@ -36,6 +36,7 @@ struct SceneView {
     float menuColor = 1.0f;
     glm::vec3 ripple{0.0f, 0.0f, -1.0f};
     const CampWorld* camp = nullptr;
+    const std::array<std::vector<MeshPart>, 3>* zoneCharacters = nullptr;
 };
 
 class Renderer {
@@ -99,6 +100,8 @@ private:
     std::vector<MeshBuffer> body_;
     std::vector<MeshBuffer> wheel_;
     std::vector<MeshBuffer> caliper_;
+    std::unique_ptr<MeshBuffer> zoneRoad_;
+    std::array<std::vector<MeshBuffer>, 3> zoneCharacters_;
     MeshBuffer ground_;
     std::unique_ptr<CampRender> camp_;
     GraphicsSettings graphics_;
@@ -148,4 +151,7 @@ private:
     GLint menuSky_ = -1;
     GLint menuTime_ = -1;
     GLint menuColor_ = -1;
+    GLint zoneTime_ = -1;
+    GLint zoneRoadLength_ = -1;
+    GLint skyZone_ = -1;
 };

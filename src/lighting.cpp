@@ -1,9 +1,11 @@
 #include "lighting.hpp"
 #include "shader.hpp"
 #include "shadow_sampling.hpp"
+#include "zone_clouds.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <random>
 #include <stdexcept>
 #include <string>
 
@@ -512,6 +514,8 @@ PostProcess::~PostProcess()
     glDeleteProgram(upsampleProgram_);
     glDeleteProgram(presentProgram_);
     glDeleteProgram(fogProgram_);
+    glDeleteProgram(cloudProgram_);
+    glDeleteTextures(1, &cloudNoise_);
     glDeleteProgram(reflectionProgram_);
 }
 
@@ -593,15 +597,12 @@ GLuint PostProcess::captureReflections(const glm::mat4& projection, float logRan
     return reflectionTexture_;
 }
 
-void PostProcess::renderCampFog(const glm::mat4& clipToWorld, const glm::vec3& eye,
-                               const SceneShadows& shadows, const CampLights& streetlights, const glm::vec3& lightDirection,
-                               glm::dvec2 origin, float groundHeight, float time, bool night,
-                               float resolutionScale, int steps, float viewDistance)
+void PostProcess::beginFogPass(float resolutionScale, float maxWidth, float maxHeight)
 {
     fogEnabled_ = true;
     glDisable(GL_DEPTH_TEST);
     glBindFramebuffer(GL_FRAMEBUFFER, fogFrame_);
-    const float scale = std::min({resolutionScale, 960.0f / width_, 540.0f / height_});
+    const float scale = std::min({resolutionScale, maxWidth / width_, maxHeight / height_});
     const glm::ivec2 size{std::max(1, static_cast<int>(width_ * scale)),
                           std::max(1, static_cast<int>(height_ * scale))};
     if (size != fogSize_) {
@@ -609,10 +610,18 @@ void PostProcess::renderCampFog(const glm::mat4& clipToWorld, const glm::vec3& e
         glActiveTexture(GL_TEXTURE0);
         allocateTexture(fogTexture_, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, size.x, size.y, GL_NEAREST);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, fogTexture_, 0);
-        checkFramebuffer("Could not create camp fog framebuffer");
+        checkFramebuffer("Could not create volumetric fog framebuffer");
     }
     glViewport(0, 0, size.x, size.y);
     glBindVertexArray(array_);
+}
+
+void PostProcess::renderCampFog(const glm::mat4& clipToWorld, const glm::vec3& eye,
+                               const SceneShadows& shadows, const CampLights& streetlights, const glm::vec3& lightDirection,
+                               glm::dvec2 origin, float groundHeight, float time, bool night,
+                               float resolutionScale, int steps, float viewDistance)
+{
+    beginFogPass(resolutionScale, 960.0f, 540.0f);
     glUseProgram(fogProgram_);
     glUniformMatrix4fv(fogClip_, 1, GL_FALSE, glm::value_ptr(clipToWorld));
     glUniform3fv(fogEye_, 1, glm::value_ptr(eye));
@@ -627,6 +636,41 @@ void PostProcess::renderCampFog(const glm::mat4& clipToWorld, const glm::vec3& e
     glUniform1i(fogNight_, night);
     glUniform1i(fogSteps_, steps);
     glUniform1f(fogDistantDensity_, 0.0045f * 530.0f / viewDistance);
+    bindTexture(GL_TEXTURE0, depth_);
+    drawFullscreen();
+}
+
+void PostProcess::renderZoneClouds(const glm::mat4& clipToWorld, const glm::vec3& eye, float time, float scale, int steps)
+{
+    if (!cloudProgram_) {
+        cloudProgram_ = createShaderProgram(fullscreenVertex, zoneCloudFragment);
+        cloudClip_ = glGetUniformLocation(cloudProgram_, "uClipToWorld");
+        cloudEye_ = glGetUniformLocation(cloudProgram_, "uEye");
+        cloudTime_ = glGetUniformLocation(cloudProgram_, "uTime");
+        cloudSteps_ = glGetUniformLocation(cloudProgram_, "uSteps");
+        glUseProgram(cloudProgram_);
+        glUniform1i(glGetUniformLocation(cloudProgram_, "uNoise"), 1);
+
+        constexpr int size = 32;
+        std::array<unsigned char, size * size * size> noise;
+        std::mt19937 random(613u);
+        for (auto& value : noise) value = static_cast<unsigned char>(random() >> 24u);
+        glGenTextures(1, &cloudNoise_);
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_3D, cloudNoise_);
+        glTexImage3D(GL_TEXTURE_3D, 0, GL_R8, size, size, size, 0, GL_RED, GL_UNSIGNED_BYTE, noise.data());
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glActiveTexture(GL_TEXTURE0);
+    }
+    beginFogPass(scale, 768.0f, 432.0f);
+    glUseProgram(cloudProgram_);
+    glUniformMatrix4fv(cloudClip_, 1, GL_FALSE, glm::value_ptr(clipToWorld));
+    glUniform3fv(cloudEye_, 1, glm::value_ptr(eye));
+    glUniform1f(cloudTime_, time);
+    glUniform1i(cloudSteps_, steps);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_3D, cloudNoise_);
     bindTexture(GL_TEXTURE0, depth_);
     drawFullscreen();
 }

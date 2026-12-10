@@ -62,12 +62,14 @@ public:
     void renderCampFog(const glm::mat4& clipToWorld, const glm::vec3& eye, const SceneShadows& shadows,
                        const CampLights& streetlights, const glm::vec3& lightDirection, glm::dvec2 origin, float groundHeight,
                        float time, bool night, float resolutionScale, int steps, float viewDistance);
+    void renderZoneClouds(const glm::mat4& clipToWorld, const glm::vec3& eye, float time, float scale, int steps);
     void present(const glm::vec3& sunScreen, float speedEffect, const glm::vec3& ripple, bool menu, bool bloom,
                  const glm::vec4& jetScreen = glm::vec4(0.0f));
 
 private:
     void resize(int width, int height);
     void drawFullscreen() const;
+    void beginFogPass(float scale, float maxWidth, float maxHeight);
 
     int width_ = 0;
     int height_ = 0;
@@ -86,6 +88,9 @@ private:
     GLuint fogProgram_ = 0;
     GLuint fogTexture_ = 0;
     GLuint fogFrame_ = 0;
+    GLuint cloudProgram_ = 0;
+    GLuint cloudNoise_ = 0;
+    GLint cloudClip_ = -1, cloudEye_ = -1, cloudTime_ = -1, cloudSteps_ = -1;
     GLuint reflectionProgram_ = 0;
     GLuint reflectionTexture_ = 0;
     GLuint reflectionFrame_ = 0;

@@ -115,7 +115,7 @@ UiDraw::UiDraw(const std::filesystem::path& assets)
     const std::unique_ptr<unsigned char, decltype(&stbi_image_free)> previewPixels(
         previewBytes.empty() ? nullptr : stbi_load_from_memory(previewBytes.data(), static_cast<int>(previewBytes.size()),
             &previewWidth, &previewHeight, nullptr, 4), stbi_image_free);
-    if (!previewPixels || previewWidth % 2 || previewHeight % 2) {
+    if (!previewPixels || previewWidth % 2 || previewHeight % 3) {
         throw std::runtime_error("Could not load the map preview images");
     }
     previewTexel_ = 1.0f / glm::vec2(previewWidth, previewHeight);
@@ -323,9 +323,10 @@ void UiDraw::scrim(glm::vec4 color)
 void UiDraw::mapPreview(UiBox box, Course course)
 {
     const auto cell = static_cast<int>(course);
-    const auto tile = 0.5f * glm::vec2(cell % 2, cell / 2);
+    constexpr glm::vec2 tileSize{0.5f, 1.0f / 3.0f};
+    const auto tile = tileSize * glm::vec2(cell % 2, cell / 2);
     const auto low = tile + previewTexel_ * 0.5f;
-    const auto high = tile + 0.5f - previewTexel_ * 0.5f;
+    const auto high = tile + tileSize - previewTexel_ * 0.5f;
     const glm::vec4 white(1.0f);
     quad({{box.x, box.y}, low, white, 1.0f},
          {{box.x + box.w, box.y}, {high.x, low.y}, white, 1.0f},

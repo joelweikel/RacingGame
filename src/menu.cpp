@@ -71,7 +71,7 @@ constexpr UiBox mapOverlay{332, 72, 616, 575};
 constexpr UiBox mapOverlayPhoto{356, 185, 568, 319.5f};
 constexpr UiBox mapCancelButton{356, 548, 176, 70};
 constexpr UiBox mapStartButton{548, 548, 376, 70};
-constexpr std::array courses{Course::TestGrid, Course::DustlineOval, Course::DerelictCamp, Course::Autobahn};
+constexpr std::array courses{Course::TestGrid, Course::DustlineOval, Course::DerelictCamp, Course::Autobahn, Course::MmorpZone};
 constexpr UiBox startButton{72, 488, 340, 72};
 constexpr UiBox garagePreview{550, 105, 650, 315};
 constexpr int engineRow = 6;
@@ -362,6 +362,7 @@ std::string_view courseName(Course course)
 {
     switch (course) {
     case Course::Autobahn: return "Autobahn";
+    case Course::MmorpZone: return "MMORP Zone";
     case Course::DerelictCamp: return "Derelict Camp";
     case Course::DustlineOval: return "Dustline Oval";
     default: return "Test Grid";
@@ -481,7 +482,7 @@ UiBox Menu::option(int index) const
                                 : UiBox{72, 207.0f + index * 86.0f, 456, 73};
     case Screen::Garage:
         return index == garageContinue ? UiBox{72, 568, 456, 63} : UiBox{82, 210.0f + index * 47.0f, 436, 41};
-    case Screen::Maps: return {72, 201.0f + index * 82.0f, 456, 73};
+    case Screen::Maps: return {72, 201.0f + index * 69.0f, 456, 62};
     case Screen::Pause: return {424, 232.0f + index * 74.0f, 432, 60};
     default: return {};
     }
@@ -1051,17 +1052,18 @@ void Menu::draw(UiDraw& ui, const Controls& controls) const
         drawGarage(ui, pad);
     } else if (screen_ == Screen::Maps) {
         ui.text("Choose a map", {69, 116}, 75, ink, italic);
-        constexpr std::array descriptions{"Open practice surface", "Wide desert circuit", "Endless mountain road", "Four-lane highway"};
+        constexpr std::array descriptions{"Open practice surface", "Wide desert circuit", "Endless mountain road",
+                                          "Four-lane highway", "Suspended circuit"};
         for (int i = 0; i < count(); ++i) {
             const Course choice = courses[i];
             button(ui, option(i), courseName(choice), focus_ == i, time_,
-                   choice == Course::DustlineOval ? Icon::Oval : Icon::Map, descriptions[i]);
+                   choice == Course::DustlineOval || choice == Course::MmorpZone ? Icon::Oval : Icon::Map, descriptions[i]);
         }
         panel(ui, mapPreviewPanel);
         ui.mapPreview(mapPreviewPhoto, course_);
-        panel(ui, {72, 540, 456, 81});
-        icon(ui, Icon::Car, {104, 581}, uiAccentBlue);
-        ui.text(spec.name, {133, 562}, 39, white, italic);
+        panel(ui, {72, 557, 456, 64});
+        icon(ui, Icon::Car, {104, 589}, uiAccentBlue);
+        ui.text(spec.name, {133, 570}, 39, white, italic);
     } else if (screen_ == Screen::Settings) {
         drawSettings(ui, controls);
     }
@@ -1076,7 +1078,8 @@ void Menu::draw(UiDraw& ui, const Controls& controls) const
         ui.mapPreview(mapOverlayPhoto, course_);
         const bool freeDrive = course_ == Course::DerelictCamp || course_ == Course::Autobahn;
         button(ui, mapCancelButton, "Cancel", !mapStartFocused_, time_, Icon::Exit, pad ? "B" : "Esc");
-        button(ui, mapStartButton, freeDrive ? "Start drive" : "Start race", mapStartFocused_,
+        const bool timed = course_ == Course::DustlineOval || course_ == Course::MmorpZone;
+        button(ui, mapStartButton, timed ? "Start time trial" : freeDrive ? "Start drive" : "Start race", mapStartFocused_,
                time_, Icon::Play, pad ? "Press A" : "Press Enter", press, mapStartFocused_);
     }
     if (age >= 0.0f && age < 0.55f) {

@@ -3,6 +3,7 @@
 #include "camp_trees.hpp"
 #include "hud.hpp"
 #include "menu.hpp"
+#include "mmorp_zone.hpp"
 #ifdef RACING_DXR
 #include "path_tracing.hpp"
 #endif
@@ -1246,7 +1247,7 @@ void smokeTestCamp(const CarAsset& asset, Renderer& renderer, TireEffects& effec
 using Window = std::unique_ptr<GLFWwindow, decltype(&glfwDestroyWindow)>;
 
 #ifdef RACING_DXR
-void smokeTestPathTracing(const CarAsset& asset)
+void smokeTestPathTracing(const CarAsset& asset, const std::filesystem::path& assets)
 {
     Renderer renderer(asset);
     TireEffects effects;
@@ -1314,6 +1315,36 @@ void smokeTestPathTracing(const CarAsset& asset)
         draw(scene, false, 640, 360);
         draw(scene, true, 800, 450);
     }
+    const auto characters = loadZoneCharacters(assets / "mmorp-zone.glb");
+    SceneView zone;
+    zone.course = Course::MmorpZone;
+    zone.zoneCharacters = &characters;
+    camera = {};
+    car = {};
+    placeOnZoneRoad(car, asset, -9.0f);
+    settings.pathTracing = false;
+    const auto zoneRaster = capture(zone, true);
+    settings.pathTracing = true;
+    const auto zoneTraced = capture(zone, true);
+    int zoneLit = 0, cloudPixels = 0;
+    for (int y = 0; y < 360; ++y) {
+        for (int x = 0; x < 640; ++x) {
+            const int i = (y * 640 + x) * 4;
+            const int difference = std::abs(int(zoneRaster[i]) - int(zoneTraced[i])) +
+                std::abs(int(zoneRaster[i + 1]) - int(zoneTraced[i + 1])) +
+                std::abs(int(zoneRaster[i + 2]) - int(zoneTraced[i + 2]));
+            if (difference > 12) ++zoneLit;
+            if (x < 128 && y >= 270 && difference <= 3 &&
+                (std::abs(int(zoneTraced[i + 1]) - int(zoneTraced[i + 2])) > 12)) ++cloudPixels;
+        }
+    }
+    if (zoneLit < 3000 || cloudPixels < 2000) {
+        throw std::runtime_error("DXR Zone lighting or its volumetric clouds did not reach the framebuffer");
+    }
+    zone.time += 0.25f;
+    placeOnZoneRoad(car, asset, 20.0f);
+    draw(zone, true, 800, 450);
+
     SceneView garage;
     garage.menu = garage.garage = true;
     car = {};
@@ -1337,7 +1368,7 @@ void smokeTestPathTracing(const CarAsset& asset)
         frameChange(nextPreview, repainted) < 10000) {
         throw std::runtime_error("DXR preview did not converge or refresh after repainting");
     }
-    std::cout << "DXR framebuffer, motion, resize, day/night and progressive garage checks passed.\n";
+    std::cout << "DXR framebuffer, MMORP Zone clouds, motion, resize, day/night and progressive garage checks passed.\n";
 
     for (const auto size : {glm::ivec2{1920, 1080}, glm::ivec2{2560, 1440}}) {
         for (const int level : {-1, 0, 1, 2}) {
@@ -1369,6 +1400,7 @@ public:
         const auto i = static_cast<std::size_t>(initialAsset.model);
         cars[i] = std::move(initialAsset);
         renderers[i] = std::make_unique<Renderer>(cars[i]);
+        laps.load();
     }
 
     bool frame()
@@ -1410,13 +1442,18 @@ public:
                 camp = CampWorld(static_cast<std::uint32_t>(glfwGetTimerValue()));
             }
             reset();
-            night = menu.course() == Course::DerelictCamp || menu.course() == Course::Autobahn;
+            night = menu.course() == Course::DerelictCamp || menu.course() == Course::Autobahn ||
+                    menu.course() == Course::MmorpZone;
         }
 
         SceneView view = menu.scene(ui, width, height);
         if (!view.menu) {
             if (view.course == Course::DerelictCamp) view.camp = &camp;
             if (view.course == Course::Autobahn) view.camp = &autobahn;
+            if (view.course == Course::MmorpZone) {
+                if (zoneCharacters[0].empty()) zoneCharacters = loadZoneCharacters(assets / "mmorp-zone.glb");
+                view.zoneCharacters = &zoneCharacters;
+            }
         }
         const auto model = menu.displayedCar();
         const std::size_t i = static_cast<std::size_t>(model);
@@ -1445,9 +1482,7 @@ public:
             cameraInput.update(window.get(), camera, dt, look);
             accumulator += dt;
             while (accumulator >= fixedStep) {
-                drive(car, asset, input, fixedStep, view.camp, view.course);
-                effects.update(asset, car, fixedStep, view.camp, view.course);
-                if (view.camp) camp.trampleGrass(asset, car, fixedStep);
+                stepDrive(asset, input, view);
                 accumulator -= fixedStep;
             }
             if (view.camp && (std::abs(car.position.x) >= 1024.0f || std::abs(car.position.z) >= 1024.0f)) {
@@ -1478,6 +1513,8 @@ public:
         if (!view.menu) {
             const auto pauseBinding = controls.binding(static_cast<int>(Action::Pause), controls.usingGamepad());
             drawHud(ui, car, menu.playerCar(), courseName(menu.course()), pauseBinding, driving, view.time, modeHovered);
+            if (const auto* times = laps.times()) drawLapTimes(ui, *times);
+            if (view.course == Course::MmorpZone && recovery.falling()) ui.scrim({0, 0, 0, recovery.fade()});
         }
         menu.draw(ui, controls);
         ui.finish();
@@ -1500,10 +1537,29 @@ private:
         glfwSetWindowTitle(window.get(), title.c_str());
     }
 
+    void stepDrive(const CarAsset& asset, const DriveInput& input, const SceneView& view)
+    {
+        const auto before = car.position;
+        if (recovery.canDrive()) {
+            drive(car, asset, input, fixedStep, view.camp, view.course);
+            effects.update(asset, car, fixedStep, view.camp, view.course);
+            if (view.camp) camp.trampleGrass(asset, car, fixedStep);
+        }
+        if (laps.times() && laps.update(before, car.position, fixedStep)) laps.save();
+        if (view.course != Course::MmorpZone) return;
+
+        if (recovery.update(car, asset, fixedStep)) {
+            camera = {};
+            effects.clear();
+        }
+        if (recovery.falling()) laps.recovered();
+    }
+
     void reset()
     {
         car = {};
         car.setup = menu.setup(menu.playerCar());
+        laps.startSession(menu.course());
         if (menu.course() == Course::DerelictCamp || menu.course() == Course::Autobahn) {
             auto& world = menu.course() == Course::Autobahn ? autobahn : camp;
             world = CampWorld(world.seed(), world.course());
@@ -1511,7 +1567,11 @@ private:
             car.position = world.spawn();
             car.heading = world.spawnHeading();
             placeOnCampSurface(car, sceneAsset(model, static_cast<std::size_t>(model)), world);
+        } else if (menu.course() == Course::MmorpZone) {
+            const auto model = menu.playerCar();
+            placeOnZoneRoad(car, sceneAsset(model, static_cast<std::size_t>(model)), -9.0f);
         }
+        recovery.reset(car.position);
         camera = {};
         effects.clear();
         accumulator = 0.0;
@@ -1536,6 +1596,8 @@ private:
     TireEffects effects;
     TitleDrift titleDrift;
     GameAudio audio;
+    LapTimer laps;
+    std::array<std::vector<MeshPart>, 3> zoneCharacters;
     CampWorld camp;
     CampWorld autobahn{6083u, Course::Autobahn};
     CarState car;
@@ -1543,11 +1605,112 @@ private:
     CameraInput cameraInput;
     Screen lastScreen = Screen::Splash;
     bool night = false;
+    ZoneRecovery recovery;
     double previousTime = glfwGetTime();
     double accumulator = 0.0;
 };
 
-void run(const std::filesystem::path& assets, CarModel model, bool smoke, bool campTest, bool pathTest)
+void smokeTestZone(const std::filesystem::path& assets, const CarAsset& asset, Renderer& renderer, TireEffects& effects)
+{
+    for (const auto course : {Course::DustlineOval, Course::MmorpZone}) {
+        const auto& gates = lapGates(course);
+        LapTimer laps;
+        laps.startSession(course);
+        const auto cross = [&](const LapGate& gate, float dt, bool reverse = false, float height = 0.0f) {
+            const auto point = gate.center + glm::vec3(0, height, 0);
+            const auto motion = glm::vec3(gate.forward.x, 0, gate.forward.y) * (reverse ? -1.0f : 1.0f);
+            return laps.update(point - motion, point + motion, dt);
+        };
+        const auto lap = [&](float dt) {
+            for (std::size_t i = 1; i < gates.size(); ++i) cross(gates[i], dt);
+            return cross(gates.front(), dt);
+        };
+        cross(gates.front(), 1.0f);
+        for (std::size_t i = 2; i < gates.size(); ++i) cross(gates[i], 1.0f);
+        if (cross(gates.front(), 1.0f)) throw std::runtime_error("A skipped gate counted toward a lap");
+        cross(gates.front(), 50.0f, true);
+        cross(gates.front(), 1.0f);
+        const float expected = static_cast<float>(gates.size());
+        if (!lap(1.0f) || std::abs(laps.times()->last - expected) > 0.0001 ||
+            std::abs(laps.times()->fastest - expected) > 0.0001) {
+            throw std::runtime_error("Lap timing did not restart after reversing across the start line");
+        }
+        cross(gates[1], 1.0f, false, -8.0f);
+        for (std::size_t i = 2; i < gates.size(); ++i) cross(gates[i], 1.0f);
+        if (cross(gates.front(), 1.0f)) throw std::runtime_error("A crossing below a gate counted");
+        laps.recovered();
+        if (!lap(0.5f) || laps.times()->last >= expected || std::abs(laps.times()->fastest - expected) > 0.0001) {
+            throw std::runtime_error("Recovery did not preserve the clean lap record");
+        }
+        if (!lap(0.5f) || laps.times()->fastest >= expected) {
+            throw std::runtime_error("A subsequent clean lap did not update the record");
+        }
+    }
+
+    constexpr auto course = Course::MmorpZone;
+    for (const auto& joint : zoneRoad()) {
+        for (const float across : {-5.0f, 0.0f, 5.0f}) {
+            const auto before = zoneRoadAt(joint.distance - 0.08f).at(across);
+            const auto after = zoneRoadAt(joint.distance + 0.08f).at(across);
+            glm::vec3 beforeNormal, afterNormal;
+            const auto a = zoneSurface(before, &beforeNormal);
+            const auto b = zoneSurface(after, &afterNormal);
+            if (!a.supported || !b.supported || std::abs(a.height - before.y) > 0.001f ||
+                std::abs(b.height - after.y) > 0.001f || glm::dot(beforeNormal, afterNormal) < 0.9999f) {
+                throw std::runtime_error("Zone road height or bank has a seam at a sampled segment");
+            }
+        }
+    }
+    CarState rolling;
+    placeOnZoneRoad(rolling, asset, 4.0f);
+    for (int i = 0; i < 180; ++i) {
+        drive(rolling, asset, {0.60f}, fixedStep, nullptr, course);
+        if (!rolling.grounded) throw std::runtime_error("Car lost contact on the opening straight");
+    }
+    CarState drop;
+    placeOnZoneRoad(drop, asset, 34.0f);
+    const auto edge = zoneRoadAt(34.0f);
+    drop.velocity = glm::normalize(glm::vec3(edge.side.x, 0, edge.side.z)) * 24.0f;
+    drop.automatic = false;
+    ZoneRecovery recovery;
+    recovery.reset(drop.position);
+    bool sawAir = false, sawBlack = false, respawned = false;
+    for (int i = 0; i < 360; ++i) {
+        if (recovery.canDrive()) drive(drop, asset, {}, fixedStep, nullptr, course);
+        if (!drop.grounded && drop.velocity.y < -2.0f) sawAir = true;
+        if (recovery.update(drop, asset, fixedStep)) {
+            respawned = drop.grounded && zoneSurface(drop.position).supported &&
+                        glm::distance(drop.position, edge.center) < 10.0f &&
+                        !drop.automatic && glm::length(drop.velocity) < 0.01f;
+            sawBlack = recovery.fade() >= 0.99f;
+        }
+        if (respawned && !recovery.falling()) break;
+    }
+    if (!sawAir || !sawBlack || !respawned || recovery.fade() != 0.0f) {
+        throw std::runtime_error("Zone fall, local recovery, or fade failed");
+    }
+
+    const auto characters = loadZoneCharacters(assets / "mmorp-zone.glb");
+    SceneView scene;
+    scene.course = course;
+    scene.zoneCharacters = &characters;
+    constexpr int width = 1280, height = 720;
+    placeOnZoneRoad(rolling, asset, -9.0f);
+    renderer.render(asset, rolling, ChaseCamera{}, effects, width, height, true, scene);
+    std::vector<unsigned char> pixels(width * height * 4);
+    glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+    int greens = 0, purples = 0;
+    for (std::size_t i = 0; i < pixels.size(); i += 4) {
+        greens += pixels[i + 1] > 75 && pixels[i + 1] > pixels[i] + 18 && pixels[i + 1] > pixels[i + 2] + 8;
+        purples += pixels[i + 2] > 75 && pixels[i + 2] > pixels[i + 1] + 20;
+    }
+    if (glGetError() != GL_NO_ERROR || greens < 100 || purples < 100) {
+        throw std::runtime_error("Zone rendering did not produce colored clouds");
+    }
+    std::cout << "Zone rendering, fall recovery, and both lap timers passed.\n";
+}
+
+void run(const std::filesystem::path& assets, CarModel model, bool smoke, bool campTest, bool zoneTest, bool pathTest)
 {
     CarAsset asset = loadGameCar(assets, model);
 #ifdef __EMSCRIPTEN__
@@ -1577,7 +1740,7 @@ void run(const std::filesystem::path& assets, CarModel model, bool smoke, bool c
 
     if (pathTest) {
 #ifdef RACING_DXR
-        smokeTestPathTracing(asset);
+        smokeTestPathTracing(asset, assets);
         return;
 #else
         throw std::runtime_error("This build does not include DXR path tracing");
@@ -1587,6 +1750,10 @@ void run(const std::filesystem::path& assets, CarModel model, bool smoke, bool c
     if (smoke) {
         Renderer renderer(asset);
         TireEffects effects;
+        if (zoneTest) {
+            smokeTestZone(assets, asset, renderer, effects);
+            return;
+        }
         if (campTest) {
             smokeTestCamp(asset, renderer, effects, window.get());
             return;
@@ -1659,6 +1826,7 @@ int main(int argc, char** argv)
     int result = 0;
     bool smoke = false;
     bool campTest = false;
+    bool zoneTest = false;
     bool pathTest = false;
     try {
         CarModel model = CarModel::SlimRider;
@@ -1670,6 +1838,8 @@ int main(int argc, char** argv)
                 pathTest = true;
             } else if (argument == "--camp") {
                 campTest = true;
+            } else if (argument == "--mmorp-zone") {
+                zoneTest = true;
             } else if (argument == "--gale") {
                 model = CarModel::Gale;
             } else if (argument == "--slim-cruiser") {
@@ -1679,10 +1849,10 @@ int main(int argc, char** argv)
             }
         }
 #ifdef __EMSCRIPTEN__
-        run("/assets", model, smoke, campTest, pathTest);
+        run("/assets", model, smoke, campTest, zoneTest, pathTest);
 #else
         const std::filesystem::path executable = std::filesystem::absolute(argv[0]);
-        run(executable.parent_path() / "assets", model, smoke, campTest, pathTest);
+        run(executable.parent_path() / "assets", model, smoke, campTest, zoneTest, pathTest);
 #endif
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

@@ -46,6 +46,7 @@ struct CarState {
     float yawRate = 0.0f;
     float steering = 0.0f;
     glm::vec2 groundSlope{0.0f}; // Rise along the car's forward and left directions.
+    bool grounded = true;
     SuspensionState suspension;
     std::array<WheelState, 4> wheels{};
     int gear = 1;
@@ -90,6 +91,7 @@ bool electricOnly(CarModel model, const CarState& car);
 void drive(CarState& car, const CarAsset& asset, const DriveInput& input, float dt, const CampWorld* camp = nullptr,
            Course course = Course::TestGrid);
 void placeOnCampSurface(CarState& car, const CarAsset& asset, const CampWorld& camp);
+void placeOnZoneRoad(CarState& car, const CarAsset& asset, float distance);
 glm::mat3 campGroundFrame(const CarState& car);
 glm::mat4 bodyTransform(const CarAsset& asset, const CarState& car, const glm::mat4& base);
 glm::mat4 vehicleTransform(const CarAsset& asset, const CarState& car, bool camp);

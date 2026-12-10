@@ -2,7 +2,10 @@
 
 #include "car.hpp"
 #include "camp_lights.hpp"
+#include "course.hpp"
 #include "vehicle_lights.hpp"
+
+inline constexpr unsigned pathZoneRoad = 4;
 
 struct PathInstance {
     const std::shared_ptr<const MeshPart>* mesh = nullptr;
@@ -21,8 +24,10 @@ struct PathView {
     CampLights streetlights{};
     glm::dvec2 origin{0.0};
     glm::vec3 oval{0.0f};
+    glm::vec3 zone{0.0f}; // Length, half-width, animation time.
     float distance = 0.0f;
     unsigned scene = 0;
+    Course course = Course::TestGrid;
     bool night = false;
     bool studio = false;
     unsigned samples = 1;

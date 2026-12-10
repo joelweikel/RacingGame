@@ -167,11 +167,12 @@ struct Constants {
     glm::vec4 oval;
     glm::vec4 autobahn;
     glm::vec4 autobahnOrigin;
+    glm::vec4 zone;
     glm::uvec4 frame, mode;
 };
 
 static_assert(sizeof(Vertex) == 32 && offsetof(Vertex, normal) == 12 && offsetof(Vertex, uv) == 24);
-static_assert(sizeof(GpuInstance) == 128 && sizeof(Constants) == 384 + 16 * campLightCount);
+static_assert(sizeof(GpuInstance) == 128 && sizeof(Constants) == 400 + 16 * campLightCount);
 
 constexpr const char* compositeVertex = R"glsl(
 void main() {
@@ -699,8 +700,9 @@ void PathTracer::State::trace(const PathView& view, const std::vector<PathInstan
         glm::vec4(view.eye, view.distance), glm::vec4(view.sun, view.night ? 1.0f : 0.0f),
         glm::vec4(view.lights.direction, 0), view.lights.lamps, view.streetlights, glm::vec4(view.oval, 0), autobahnShape,
         {static_cast<float>(std::remainder(view.origin.x, autobahnRepeat)), static_cast<float>(view.origin.y), 0, 0},
+        glm::vec4(view.zone, 0),
         {static_cast<unsigned>(width), static_cast<unsigned>(height), static_cast<unsigned>(serial_), historyMode},
-        {view.scene & 3u, view.studio ? 1u : 0u, bank, view.samples}
+        {static_cast<unsigned>(view.course), view.studio ? 1u : 0u, bank, view.samples}
     };
     ensureBuffer(frame.constants, sizeof(constants), D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD);
     upload(frame.constants.Get(), &constants, sizeof(constants));

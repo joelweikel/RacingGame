@@ -1,4 +1,5 @@
 #include "driving.hpp"
+#include "mmorp_zone.hpp"
 #include "camp.hpp"
 
 #include <algorithm>
@@ -398,6 +399,39 @@ void placeOnCampSurface(CarState& car, const CarAsset& asset, const CampWorld& c
     }
 }
 
+namespace {
+
+void alignToZoneSurface(CarState& car, const CarAsset& asset, float height, const glm::vec3& normal)
+{
+    const auto direction = forward(car.heading);
+    const auto side = glm::cross(direction, up);
+    car.position.y = height;
+    car.groundSlope = -glm::vec2(glm::dot(normal, direction), glm::dot(normal, side)) / normal.y;
+    car.velocity.y = car.groundSlope.x * glm::dot(car.velocity, direction) +
+                     car.groundSlope.y * glm::dot(car.velocity, side);
+    const auto frame = campGroundFrame(car);
+    for (std::size_t i = 0; i < car.wheels.size(); ++i) {
+        const auto& hub = asset.hubs[i];
+        const auto rest = car.position + frame[0] * hub.x + frame[2] * hub.z;
+        const auto contact = zoneSurface(rest);
+        car.wheels[i].groundTravel = contact.supported
+            ? std::clamp((contact.height - rest.y) * frame[1].y, -0.15f, 0.15f) : -0.15f;
+    }
+}
+
+} // namespace
+
+void placeOnZoneRoad(CarState& car, const CarAsset& asset, float distance)
+{
+    const auto point = zoneRoadAt(distance);
+    car.position = point.center;
+    car.heading = std::atan2(point.side.x, point.side.z);
+    car.grounded = true;
+    glm::vec3 normal;
+    const auto contact = zoneSurface(car.position, &normal);
+    alignToZoneSurface(car, asset, contact.height, normal);
+}
+
 glm::mat4 vehicleTransform(const CarAsset& asset, const CarState& car, bool camp)
 {
     const auto base = glm::translate(glm::mat4(1.0f), car.position);
@@ -422,6 +456,8 @@ CarAsset::Exhaust transformExhaust(const CarAsset::Exhaust& outlet, const glm::m
 
 void drive(CarState& car, const CarAsset& asset, const DriveInput& input, float dt, const CampWorld* camp, Course course)
 {
+    const bool zone = course == Course::MmorpZone;
+    const bool onGround = !zone || car.grounded;
     const CarSpec& spec = carSpec(asset.model);
     const EngineSpec& engine = engineSpec(asset.model, car.setup.engine);
     const bool maelstrom = asset.model == CarModel::Maelstrom;
@@ -575,7 +611,7 @@ void drive(CarState& car, const CarAsset& asset, const DriveInput& input, float 
     const float nominalLoad = weight * 0.25f;
 
     glm::vec3 tireForces(0.0f);
-    const glm::mat3 ground = camp ? campGroundFrame(car) : glm::mat3(direction, up, side);
+    const glm::mat3 ground = camp || zone ? campGroundFrame(car) : glm::mat3(direction, up, side);
     float verticalForce = -weight - frontDownforce - rearDownforce + jetForce.y;
     float pitchTorque = -asset.hubs[0].x * frontDownforce - asset.hubs[2].x * rearDownforce + jetPitch;
     float rollTorque = jetRoll;
@@ -586,12 +622,14 @@ void drive(CarState& car, const CarAsset& asset, const DriveInput& input, float 
         const glm::vec3 offset = direction * hub.x + side * hub.z;
         const glm::vec3 contactVelocity = car.velocity + glm::cross(up * car.yawRate, offset);
         const auto patch = ground * glm::vec3(hub.x, car.wheels[i].groundTravel, hub.z);
-        const float surfaceGrip = groundGrip(groundContact(course, camp, car.position + patch, asset.groundHeight).surface);
+        const auto contact = groundContact(course, camp, car.position + patch, asset.groundHeight);
         const glm::vec3 wheelDirection = rear ? direction : forward(car.heading + frontWheelSteering(asset, i, car.steering));
         const float staticLoad = (rear ? weight - frontStaticLoad : frontStaticLoad) * 0.5f;
         auto& wheel = car.wheels[i];
-        const float springForce = springLoad(car.suspension, hub, wheel, staticLoad, rear, spec.springScale,
-                                             maelstrom ? 0.030f : 0.065f);
+        const bool supported = onGround && contact.supported;
+        const float springForce = supported ? springLoad(car.suspension, hub, wheel, staticLoad, rear, spec.springScale,
+                                                          maelstrom ? 0.030f : 0.065f) : 0.0f;
+        if (!supported) wheel.bumpLoad = 0.0f;
         float brakeTorque = serviceBrake ? (rear ? 880.0f : 1560.0f) * (maelstrom ? 1.65f : 1.0f) : 0.0f;
         if (rear == stabilizeRear && stabilityBrake != 0.0f) {
             const float correction = std::abs(stabilityBrake);
@@ -607,9 +645,9 @@ void drive(CarState& car, const CarAsset& asset, const DriveInput& input, float 
         const float lateralGrip = (spec.frontLateralGrip + (rear ? 0.17f : 0.0f)) * lateralGripScale;
         const float wheelTorque = axleTorque * 0.5f * (1.0f - 0.50f * std::abs(stabilityBrake));
         const glm::vec3 force = tireForce(wheel, wheelDirection, contactVelocity, asset.wheelRadius,
-                                        springForce + wheel.bumpLoad, nominalLoad, surfaceGrip, lateralGrip,
-                                        rear ? 21.0f : 18.0f, wheelTorque, tractionSlip,
-                                        brakeTorque, absEnabled,
+                                        springForce + wheel.bumpLoad, nominalLoad, groundGrip(contact.surface), lateralGrip,
+                                        rear ? 21.0f : 18.0f, wheelTorque, supported ? tractionSlip : 0.0f,
+                                        brakeTorque, supported && absEnabled,
                                         rear && input.handbrake, rear ? donutHandling : 0.0f, dt);
         wheel.load = springForce;
         tireForces += force;
@@ -623,9 +661,16 @@ void drive(CarState& car, const CarAsset& asset, const DriveInput& input, float 
     pitchTorque += spec.centerOfGravityHeight * glm::dot(tireForces, direction);
     rollTorque -= spec.centerOfGravityHeight * glm::dot(tireForces, side);
     SuspensionState& body = car.suspension;
-    body.heaveRate += verticalForce / spec.mass * dt;
-    body.pitchRate += pitchTorque / spec.inertia.y * dt;
-    body.rollRate += rollTorque / spec.inertia.z * dt;
+    if (onGround) {
+        body.heaveRate += verticalForce / spec.mass * dt;
+        body.pitchRate += pitchTorque / spec.inertia.y * dt;
+        body.rollRate += rollTorque / spec.inertia.z * dt;
+    } else {
+        const float blend = std::min(1.0f, 7.0f * dt);
+        body.heaveRate = glm::mix(body.heaveRate, (-0.06f - body.heave) * 6.0f, blend);
+        body.pitchRate = glm::mix(body.pitchRate, (-0.12f - body.pitch) * 2.0f, blend);
+        body.rollRate = glm::mix(body.rollRate, -body.roll * 4.0f, blend);
+    }
     body.heave += body.heaveRate * dt;
     body.pitch += body.pitchRate * dt;
     body.roll += body.rollRate * dt;
@@ -634,24 +679,37 @@ void drive(CarState& car, const CarAsset& asset, const DriveInput& input, float 
                           (car.setup.splitter ? 0.085f : 0.0f);
     const glm::vec3 drag = car.velocity * (14.0f + aeroDrag * speed);
     glm::vec3 acceleration = (tireForces - drag + direction * jetForce.x + side * jetForce.z) / spec.mass;
-    if (camp) {
+    if (camp || (zone && onGround)) {
         const glm::vec3 slope = direction * car.groundSlope.x + side * car.groundSlope.y;
         acceleration -= slope * (gravity / (1.0f + glm::dot(slope, slope)));
     }
+    if (zone) acceleration.y = -gravity;
     car.velocity += acceleration * dt;
     car.yawRate += yawTorque / spec.inertia.x * dt;
-    const bool levelGround = !camp || glm::dot(car.groundSlope, car.groundSlope) < 0.0001f;
-    if (throttle == 0.0f && (serviceBrake || input.handbrake ||
+    const bool levelGround = (!camp && !zone) || glm::dot(car.groundSlope, car.groundSlope) < 0.0001f;
+    if (onGround && throttle == 0.0f && (serviceBrake || input.handbrake ||
         (levelGround && glm::length(glm::vec2(jetForce.x, jetForce.z)) < 25.0f)) &&
         glm::dot(car.velocity, car.velocity) < 0.0025f && std::abs(car.yawRate) < 0.025f) {
         car.velocity = glm::vec3(0.0f);
         car.yawRate = 0.0f;
     }
+    const float previousHeight = car.position.y;
     car.position += car.velocity * dt;
     car.heading = std::remainder(car.heading + car.yawRate * dt, tau);
     if (camp) {
         camp->collide(car.position, car.velocity, dt);
         placeOnCampSurface(car, asset, *camp);
+    } else if (zone) {
+        glm::vec3 normal;
+        const auto contact = zoneSurface(car.position, &normal);
+        constexpr float contactTolerance = 0.085f;
+        car.grounded = contact.supported && car.position.y <= contact.height + contactTolerance &&
+                       (onGround || (car.velocity.y <= 0.0f && previousHeight >= contact.height - contactTolerance));
+        if (car.grounded) {
+            alignToZoneSurface(car, asset, contact.height, normal);
+        } else {
+            for (auto& wheel : car.wheels) wheel.groundTravel = glm::mix(wheel.groundTravel, -0.15f, 8.0f * dt);
+        }
     }
     if (maelstrom) limitSuspensionTravel(car, asset, spec, dt);
 }

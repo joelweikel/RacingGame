@@ -5,7 +5,7 @@
 
 class CampWorld;
 
-enum class Course { TestGrid, DustlineOval, DerelictCamp, Autobahn };
+enum class Course { TestGrid, DustlineOval, DerelictCamp, Autobahn, MmorpZone };
 enum class GroundSurface { Asphalt, Dirt, Gravel, Sand };
 
 inline constexpr float ovalStraightHalfLength = 46.0f;
@@ -47,6 +47,7 @@ inline double autobahnRoadOffset(double x, double z)
 struct GroundContact {
     float height;
     GroundSurface surface;
+    bool supported = true;
 };
 
 GroundContact groundContact(Course course, const CampWorld* camp, const glm::vec3& position, float groundHeight);
