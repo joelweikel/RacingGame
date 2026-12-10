@@ -84,8 +84,10 @@ void main() {
         float altitude = max(point.y - uGroundHeight - 1.7 - bank * 2.5, 0.0);
         float density = 0.0039 + (0.0115 + bank * 0.0055) * exp(-altitude * 0.15);
         float sampleTransmission = exp(-density * stride);
+        // Sample the local beam at the center of the step to avoid dithering its visible edge.
+        vec3 lampPoint = uEye + ray * ((float(i) + 0.5) * stride);
         light += transmission * (1.0 - sampleTransmission) *
-                 (fill + key * phase * sceneShadow(point, 0.00086, 1));
+                 (fill + key * phase * sceneShadow(point, 0.00086, 1) + campLighting(lampPoint, vec3(0), true));
         transmission *= sampleTransmission;
     }
     float distant = exp(-max(distanceToSurface - march, 0.0) * uDistantDensity);
@@ -442,7 +444,7 @@ PostProcess::PostProcess()
         downsampleProgram_ = createShaderProgram(fullscreenVertex, downsampleFragment);
         upsampleProgram_ = createShaderProgram(fullscreenVertex, upsampleFragment);
         presentProgram_ = createShaderProgram(fullscreenVertex, presentFragment);
-        const std::string fogCode = std::string(shadowSamplingGlsl) + campFogFragment;
+        const std::string fogCode = std::string(shadowSamplingGlsl) + campLightingGlsl + campFogFragment;
         fogProgram_ = createShaderProgram(fullscreenVertex, fogCode.c_str());
         reflectionProgram_ = createShaderProgram(fullscreenVertex, reflectionFragment);
     } catch (...) {
@@ -466,6 +468,7 @@ PostProcess::PostProcess()
     glUniform1i(glGetUniformLocation(presentProgram_, "uFog"), 3);
     fogEnabledLocation_ = glGetUniformLocation(presentProgram_, "uFogEnabled");
     fogShadows_.initialize(fogProgram_, 1);
+    fogStreetlights_.initialize(fogProgram_);
     fogClip_ = glGetUniformLocation(fogProgram_, "uClipToWorld");
     fogEye_ = glGetUniformLocation(fogProgram_, "uEye");
     fogLightDirection_ = glGetUniformLocation(fogProgram_, "uLightDirection");
@@ -591,7 +594,7 @@ GLuint PostProcess::captureReflections(const glm::mat4& projection, float logRan
 }
 
 void PostProcess::renderCampFog(const glm::mat4& clipToWorld, const glm::vec3& eye,
-                               const SceneShadows& shadows, const glm::vec3& lightDirection,
+                               const SceneShadows& shadows, const CampLights& streetlights, const glm::vec3& lightDirection,
                                glm::dvec2 origin, float groundHeight, float time, bool night,
                                float resolutionScale, int steps, float viewDistance)
 {
@@ -614,6 +617,7 @@ void PostProcess::renderCampFog(const glm::mat4& clipToWorld, const glm::vec3& e
     glUniformMatrix4fv(fogClip_, 1, GL_FALSE, glm::value_ptr(clipToWorld));
     glUniform3fv(fogEye_, 1, glm::value_ptr(eye));
     fogShadows_.bind(shadows);
+    fogStreetlights_.bind(streetlights);
     glUniform3fv(fogLightDirection_, 1, glm::value_ptr(lightDirection));
     glUniform1f(fogGroundHeight_, groundHeight);
     constexpr double tau = 6.283185307179586;

@@ -162,12 +162,13 @@ struct Constants {
     glm::mat4 clipToWorld, worldToClip, previousClip;
     glm::vec4 eyeDistance, sunNight, lampDirection;
     std::array<glm::vec4, 4> lamps;
+    CampLights streetlights;
     glm::vec4 oval;
     glm::uvec4 frame, mode;
 };
 
 static_assert(sizeof(Vertex) == 32 && offsetof(Vertex, normal) == 12 && offsetof(Vertex, uv) == 24);
-static_assert(sizeof(GpuInstance) == 128 && sizeof(Constants) == 352);
+static_assert(sizeof(GpuInstance) == 128 && sizeof(Constants) == 352 + 16 * campLightCount);
 
 constexpr const char* compositeVertex = R"glsl(
 void main() {
@@ -693,7 +694,7 @@ void PathTracer::State::trace(const PathView& view, const std::vector<PathInstan
     const Constants constants{
         glm::inverse(view.viewProjection), view.viewProjection, previous_.viewProjection,
         glm::vec4(view.eye, view.distance), glm::vec4(view.sun, view.night ? 1.0f : 0.0f),
-        glm::vec4(view.lights.direction, 0), view.lights.lamps, glm::vec4(view.oval, 0),
+        glm::vec4(view.lights.direction, 0), view.lights.lamps, view.streetlights, glm::vec4(view.oval, 0),
         {static_cast<unsigned>(width), static_cast<unsigned>(height), static_cast<unsigned>(serial_), historyMode},
         {view.scene & 3u, view.studio ? 1u : 0u, bank, view.samples}
     };

@@ -11,7 +11,10 @@ inline constexpr double campGrassTileSize = 12.0;
 inline constexpr double campTerrainTileSize = 128.0;
 enum class GrassBand { Near, Middle, Far, Horizon };
 
-enum class CampProp { Timber, Shelter, Canvas, Sign, Tree };
+enum class CampProp { Timber, Shelter, Canvas, Sign, Streetlight, Tree };
+
+inline constexpr float campStreetlightHeight = 6.35f;
+inline constexpr float campStreetlightArm = 2.65f;
 
 struct CampPlacement {
     CampProp kind;
@@ -19,7 +22,7 @@ struct CampPlacement {
     glm::vec3 size;
     bool solid;
     std::size_t treeVariant = 0;
-    float treeRotation = 0.0f;
+    float rotation = 0.0f;
 };
 
 struct CampChunk {

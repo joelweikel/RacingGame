@@ -476,19 +476,36 @@ std::vector<CampPlacement> CampWorld::buildProps(CampTile tile, glm::dvec2 origi
             static_cast<float>(z - origin.y)}, size, lift < 0.1f});
         return props.back();
     };
-    constexpr int treeRows = 11;
+    constexpr int treeRows = 17;
+    constexpr double treeSpacing = tileSize / treeRows;
+    props.reserve(treeRows * treeRows / stride + 10);
     for (int i = 0; i < treeRows * treeRows; ++i) {
-        if (stride > 1 && random(tile[0], tile[1], 490u + i) * stride > 1.0f) continue;
-        const double x = firstX + tileSize / treeRows * (i / treeRows + 0.12 + 0.76 * random(tile[0], tile[1], 100u + 3u * i));
-        const double offset = firstOffset + tileSize / treeRows * (i % treeRows + 0.12 + 0.76 * random(tile[0], tile[1], 101u + 3u * i));
+        const auto sample = [&](std::uint32_t index) { return random(tile[0], tile[1], 1000u + 6u * i + index); };
+        if (stride > 1 && sample(0) * stride > 0.72f) continue;
+        const double x = firstX + treeSpacing * (i / treeRows + 0.16 + 0.68 * sample(1));
+        const double offset = firstOffset + treeSpacing * (i % treeRows + 0.16 + 0.68 * sample(2));
         if (std::abs(offset) < 8.7 || gravel(x, offset, campsiteAt(x)) > 0.12f) continue;
-        const float size = 2.0f + 4.4f * random(tile[0], tile[1], 102u + 3u * i);
+        const float size = 2.4f + 5.1f * sample(3);
         auto& tree = place(CampProp::Tree, x, offset, {size, size * 1.18f, size});
-        tree.treeVariant = static_cast<std::size_t>(random(tile[0], tile[1], 750u + 2u * i) * campTreeVariantCount);
-        tree.treeRotation = 6.28318531f * random(tile[0], tile[1], 751u + 2u * i);
+        tree.treeVariant = static_cast<std::size_t>(sample(4) * campTreeVariantCount);
+        tree.rotation = 6.28318531f * sample(5);
+    }
+    if (tile[1] != 0) return props;
+
+    constexpr double lampSpacing = 176.0;
+    constexpr double shoulder = 6.55;
+    for (auto section = cell(firstX, lampSpacing); section <= cell(firstX + tileSize, lampSpacing); ++section) {
+        if (section != 0 && random(section, 0, 200) < 0.16f) continue;
+        const double x = section * lampSpacing + (section == 0 ? 27.0 : 29.0 + 99.0 * random(section, 0, 201));
+        if (x < firstX || x >= firstX + tileSize) continue;
+        double side = section == 0 || random(section, 0, 202) < 0.5f ? -1.0 : 1.0;
+        if (gravel(x, side * shoulder, campsiteAt(x)) > 0.12f) side = -side;
+        auto& lamp = place(CampProp::Streetlight, x, side * shoulder, {0.36f, campStreetlightHeight, 0.36f});
+        const double slope = (roadCenter(x + 1.0) - roadCenter(x - 1.0)) * 0.5;
+        lamp.rotation = static_cast<float>(std::atan2(side * slope, -side));
     }
     const Campsite site = campsiteAt(firstX + tileSize * 0.5);
-    if (tile[1] == 0 && site.x >= firstX && site.x < firstX + tileSize) {
+    if (site.x >= firstX && site.x < firstX + tileSize) {
         const auto set = [&](CampProp kind, double x, double z, glm::vec3 size, float lift = 0.0f) {
             place(kind, site.x + x, site.offset + z * site.side, size, lift);
         };
@@ -524,7 +541,8 @@ void CampWorld::collide(glm::vec3& position, glm::vec3& velocity) const
                     if (!prop.solid) continue;
                     const bool tree = prop.kind == CampProp::Tree;
                     const glm::vec2 halfSize = glm::vec2(prop.size.x, prop.size.z) * (tree ? 0.085f : 0.5f);
-                    obstacles_.push_back({origin + glm::dvec2(prop.center.x, prop.center.z), halfSize, tree});
+                    const bool round = tree || prop.kind == CampProp::Streetlight;
+                    obstacles_.push_back({origin + glm::dvec2(prop.center.x, prop.center.z), halfSize, round});
                 }
             }
         }

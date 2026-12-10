@@ -306,9 +306,14 @@ CampTreeMeshes buildCampTrees(std::size_t firstLod)
             const glm::vec3 tip = root + radial * reach + up * glm::mix(0.157f, 0.068f, fraction);
             const float radius = trunkRadius * glm::mix(0.44f, 0.12f, fraction);
             for (std::size_t lod = firstLod; lod < levels.size(); ++lod) {
-                if (lod == 2 && (i % 2 == 1 || fraction > 0.85f)) continue;
-                tube(levels[lod].bark, lod == 0 ? 8 : lod == 1 ? 5 : 4,
-                    {{root, radius}, {elbow, radius * 0.66f}, {fork, radius * 0.34f}, {tip, 0.0010f}});
+                if (lod == 2) {
+                    if (i % 2 == 0 && fraction <= 0.85f) {
+                        tube(levels[lod].bark, 3, {{root, radius}, {elbow, radius * 0.66f}, {tip, 0.0010f}});
+                    }
+                } else {
+                    tube(levels[lod].bark, lod == 0 ? 8 : 5,
+                        {{root, radius}, {elbow, radius * 0.66f}, {fork, radius * 0.34f}, {tip, 0.0010f}});
+                }
             }
             const float crownSize = glm::mix(0.135f, 0.082f, fraction) * growth.between(0.87f, 1.16f);
             crown({tip + up * 0.030f, {crownSize * 1.14f, crownSize * 0.86f, crownSize}, angle}, i);

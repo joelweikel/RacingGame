@@ -70,7 +70,8 @@ void main() {
     vec3 ambient = uNight ? vec3(0.20, 0.29, 0.41) : vec3(0.56, 0.66, 0.69);
     vec3 sunlight = uNight ? vec3(0.19, 0.28, 0.46) : vec3(0.80, 0.72, 0.47);
     float direct = lit * (0.20 + 0.47 * incidence + 0.37 * backlight * tip);
-    vec3 localLight = vehicleLighting(rootHeight.xyz + vec3(0.0, height * 0.5, 0.0), vec3(0, 1, 0));
+    vec3 lightPoint = rootHeight.xyz + vec3(0.0, height * 0.5, 0.0);
+    vec3 localLight = vehicleLighting(lightPoint, vec3(0, 1, 0)) + campLighting(lightPoint, vec3(0, 1, 0), false);
     bladeColor = green * base * (ambient + sunlight * direct + localLight * (0.51 + 0.43 * tip));
 }
 )glsl";
@@ -130,7 +131,7 @@ glm::dvec2 tileOrigin(const CampTile& key)
 
 GrassRenderer::GrassRenderer(const SceneryQuality& quality) : quality_(quality)
 {
-    const std::string vertex = std::string(shadowSamplingGlsl) + vehicleLightingGlsl + grassVertex;
+    const std::string vertex = std::string(shadowSamplingGlsl) + vehicleLightingGlsl + campLightingGlsl + grassVertex;
     program_ = createShaderProgram(vertex.c_str(), grassFragment);
     viewProjection_ = glGetUniformLocation(program_, "uViewProjection");
     lightDirection_ = glGetUniformLocation(program_, "uLightDirection");
@@ -142,6 +143,7 @@ GrassRenderer::GrassRenderer(const SceneryQuality& quality) : quality_(quality)
     jetCount_ = glGetUniformLocation(program_, "uJetCount");
     shadows_.initialize(program_, 0);
     vehicleLights_.initialize(program_);
+    campLights_.initialize(program_);
 
     for (std::size_t i = 0; i < batches_.size(); ++i) {
         auto& batch = batches_[i];
@@ -251,13 +253,15 @@ void GrassRenderer::update(const CampWorld& world, const glm::vec3& player)
 }
 
 void GrassRenderer::draw(const glm::mat4& viewProjection, const SceneShadows& shadows,
-                         const VehicleLights& lights, const glm::vec3& lightDirection, const glm::vec3& eye,
+                         const VehicleLights& lights, const CampLights& streetlights,
+                         const glm::vec3& lightDirection, const glm::vec3& eye,
                          glm::dvec2 origin, float time, bool night, const std::vector<CarAsset::Exhaust>& outlets,
                          const glm::mat4& body, float exhaustFlow) const
 {
     glUseProgram(program_);
     shadows_.bind(shadows);
     vehicleLights_.bind(lights);
+    campLights_.bind(streetlights);
     glUniformMatrix4fv(viewProjection_, 1, GL_FALSE, glm::value_ptr(viewProjection));
     glUniform3fv(lightDirection_, 1, glm::value_ptr(lightDirection));
     glUniform3fv(eye_, 1, glm::value_ptr(eye));

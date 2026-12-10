@@ -17,7 +17,7 @@ public:
 
     void update(const CampWorld& world, const glm::vec3& player);
     void draw(const glm::mat4& viewProjection, const SceneShadows& shadows, const VehicleLights& lights,
-              const glm::vec3& lightDirection, const glm::vec3& eye, glm::dvec2 origin,
+              const CampLights& streetlights, const glm::vec3& lightDirection, const glm::vec3& eye, glm::dvec2 origin,
               float time, bool night, const std::vector<CarAsset::Exhaust>& outlets,
               const glm::mat4& body, float exhaustFlow) const;
 
@@ -45,6 +45,7 @@ private:
     GLint eye_ = -1;
     ShadowSampling shadows_;
     VehicleLightUniforms vehicleLights_;
+    CampLightUniforms campLights_;
     GLint wind_ = -1;
     GLint night_ = -1;
     GLint jetOrigins_ = -1;

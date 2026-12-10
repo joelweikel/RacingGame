@@ -18,6 +18,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <initializer_list>
 #include <limits>
 #include <map>
 #include <stdexcept>
@@ -334,6 +335,7 @@ void main() {
         shaded = shaded * transmission * transmission + coat * clearcoat * coatFresnel;
     }
     if (uReceivesVehicleLights) shaded += albedo * vehicleLighting(worldPosition, normal);
+    shaded += albedo * campLighting(worldPosition, normal, false);
     shaded += uEmissive;
     pixelColor = vec4(mix(shaded, skyRadiance(-view), fog), 1.0);
 }
@@ -500,6 +502,54 @@ MeshPart makeCampProp(CampProp kind)
     return mesh;
 }
 
+std::array<MeshPart, 2> makeStreetlight()
+{
+    struct Ring { glm::vec2 center; float radius; }; // Height and reach toward the road.
+    const auto tube = [](MeshPart& mesh, std::initializer_list<Ring> rings, float heightScale = 1.0f) {
+        constexpr unsigned sides = 10;
+        const auto first = static_cast<std::uint32_t>(mesh.vertices.size());
+        for (auto ring = rings.begin(); ring != rings.end(); ++ring) {
+            const auto before = ring == rings.begin() ? ring : ring - 1;
+            const auto after = ring + 1 == rings.end() ? ring : ring + 1;
+            const glm::vec2 axis = glm::normalize(after->center - before->center);
+            const auto row = static_cast<unsigned>(ring - rings.begin());
+            for (unsigned side = 0; side < sides; ++side) {
+                const float angle = 2.0f * pi * side / sides;
+                const glm::vec3 outward{std::cos(angle), -axis.y * std::sin(angle), axis.x * std::sin(angle)};
+                const glm::vec3 center{0, ring->center.x, ring->center.y};
+                mesh.vertices.push_back({
+                    center + outward * glm::vec3(1.0f, heightScale, 1.0f) * ring->radius,
+                    glm::normalize(outward / glm::vec3(1.0f, heightScale, 1.0f))});
+                if (row == 0) continue;
+                const auto a = first + row * sides + side;
+                const auto b = first + row * sides + (side + 1) % sides;
+                mesh.indices.insert(mesh.indices.end(), {a - sides, b - sides, a, b - sides, b, a});
+            }
+        }
+    };
+    std::array<MeshPart, 2> parts;
+    auto& steel = parts[0];
+    steel.surface.color = {0.18f, 0.19f, 0.18f};
+    steel.surface.metallic = 0.48f;
+    steel.surface.roughness = 0.58f;
+    tube(steel, {{{-0.025f, 0.0f}, 0.17f}, {{0.22f, 0.0f}, 0.17f}, {{0.29f, 0.0f}, 0.106f},
+                 {{4.70f, 0.0f}, 0.076f}, {{5.42f, 0.12f}, 0.065f}, {{5.92f, 0.46f}, 0.057f},
+                 {{6.21f, 1.05f}, 0.051f}, {{6.27f, 1.58f}, 0.046f}, {{6.27f, 2.34f}, 0.044f}});
+    tube(steel, {{{campStreetlightHeight, campStreetlightArm - 0.45f}, 0.042f},
+                 {{campStreetlightHeight, campStreetlightArm - 0.23f}, 0.18f},
+                 {{campStreetlightHeight, campStreetlightArm + 0.19f}, 0.17f},
+                 {{campStreetlightHeight, campStreetlightArm + 0.38f}, 8e-4f}}, 0.62f);
+    auto& lens = parts[1];
+    lens.surface.color = {0.54f, 0.45f, 0.32f};
+    lens.surface.roughness = 0.33f;
+    lens.surface.emission = {7.0f, 4.7f, 2.2f};
+    lens.surface.lightControl = LightControl::Night;
+    constexpr float lensHeight = campStreetlightHeight - 0.105f;
+    tube(lens, {{{lensHeight, campStreetlightArm - 0.25f}, 8e-4f}, {{lensHeight, campStreetlightArm - 0.14f}, 0.138f},
+                {{lensHeight, campStreetlightArm + 0.17f}, 0.14f}, {{lensHeight, campStreetlightArm + 0.30f}, 8e-4f}}, 0.38f);
+    return parts;
+}
+
 } // namespace
 
 void ChaseCamera::orbit(const glm::vec2& delta)
@@ -633,7 +683,12 @@ public:
             distantShadow_ = std::make_unique<SunShadow>(quality_.shadowResolution);
         }
         for (std::size_t i = 0; i < propCount; ++i) {
-            meshes_[i].emplace_back(makeCampProp(static_cast<CampProp>(i)));
+            const auto kind = static_cast<CampProp>(i);
+            if (kind == CampProp::Streetlight) {
+                for (const auto& part : makeStreetlight()) meshes_[i].emplace_back(part);
+            } else {
+                meshes_[i].emplace_back(makeCampProp(kind));
+            }
         }
         const auto trees = buildCampTrees(quality_.nearestTreeLod);
         for (std::size_t variant = 0; variant < trees.size(); ++variant) {
@@ -709,6 +764,9 @@ public:
         }
 
         for (auto& props : instances_) props.clear();
+        streetlights_ = {};
+        std::array<float, campLightCount> lampDistances;
+        lampDistances.fill(std::numeric_limits<float>::max());
         for (const auto& entry : chunks_) {
             const Chunk& chunk = entry.second;
             const glm::vec3 origin = world.localOrigin(chunk.origin);
@@ -726,7 +784,23 @@ public:
                     const std::size_t lod = near ? 0 : apparentHeight > quality_.midTreePixels ? 1 : 2;
                     instances_[treeBatch(prop.treeVariant, lod)].push_back({
                         centerPoint - up * (size.y * 0.5f), glm::vec3(size.y),
-                        {std::cos(prop.treeRotation), std::sin(prop.treeRotation)}});
+                        {std::cos(prop.rotation), std::sin(prop.rotation)}});
+                    continue;
+                }
+                if (prop.kind == CampProp::Streetlight) {
+                    const glm::vec3 root = centerPoint - up * (size.y * 0.5f);
+                    const glm::vec2 rotation{std::cos(prop.rotation), std::sin(prop.rotation)};
+                    instances_[static_cast<std::size_t>(prop.kind)].push_back({root, glm::vec3(1.0f), rotation});
+                    const glm::vec3 lamp = root + glm::vec3(rotation.y * campStreetlightArm,
+                        campStreetlightHeight - 0.19f, rotation.x * campStreetlightArm);
+                    const auto next = std::lower_bound(lampDistances.begin(), lampDistances.end(), distanceToEye);
+                    if (next != lampDistances.end()) {
+                        const auto slot = next - lampDistances.begin();
+                        std::move_backward(next, lampDistances.end() - 1, lampDistances.end());
+                        std::move_backward(streetlights_.begin() + slot, streetlights_.end() - 1, streetlights_.end());
+                        *next = distanceToEye;
+                        streetlights_[slot] = {lamp, 17.0f};
+                    }
                     continue;
                 }
                 if (apparentHeight >= 2.0f) instances_[static_cast<std::size_t>(prop.kind)].push_back({centerPoint, size});
@@ -761,6 +835,7 @@ public:
 
     const SceneryQuality& quality() const { return quality_; }
     const GrassRenderer& grass() const { return grass_; }
+    const CampLights& streetlights() const { return streetlights_; }
     SunShadow* distantShadow() const { return distantShadow_.get(); }
 
 #ifdef RACING_DXR
@@ -836,6 +911,7 @@ private:
     std::map<CampTile, Chunk> chunks_;
     std::array<std::vector<MeshBuffer>, batchCount> meshes_;
     std::array<std::vector<PropInstance>, batchCount> instances_;
+    CampLights streetlights_{};
     ShadowCounts localShadowCounts_{};
     ShadowCounts distantShadowCounts_{};
     std::array<GLuint, batchCount> buffers_{};
@@ -861,7 +937,8 @@ Renderer::Renderer(const CarAsset& asset)
         caliper_.emplace_back(part);
     }
 
-    const std::string materialCode = std::string(skyLighting) + shadowSamplingGlsl + vehicleLightingGlsl + materialFragment;
+    const std::string materialCode = std::string(skyLighting) + shadowSamplingGlsl +
+        vehicleLightingGlsl + campLightingGlsl + materialFragment;
     const std::string skyCode = std::string(skyLighting) + skyFragment;
     program_ = createShaderProgram(vertexShader, materialCode.c_str());
     try {
@@ -895,6 +972,7 @@ Renderer::Renderer(const CarAsset& asset)
     sceneReflections_ = glGetUniformLocation(program_, "uSceneReflections");
     reflectionLogRange_ = glGetUniformLocation(program_, "uReflectionLogRange");
     vehicleLights_.initialize(program_);
+    campLights_.initialize(program_);
     groundHeight_ = glGetUniformLocation(program_, "uGroundHeight");
     surface_ = glGetUniformLocation(program_, "uSurface");
     emissive_ = glGetUniformLocation(program_, "uEmissive");
@@ -1007,6 +1085,7 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
     if (camp) {
         camp_->update(*camp, car.position, eye, projection[1][1] * height * graphics_.resolutionScale() * 0.5f);
     }
+    const CampLights streetlights = camp && night ? camp_->streetlights() : CampLights{};
 
     const glm::mat4 baseModel = vehicleTransform(asset, car, camp != nullptr);
     const glm::mat4 bodyModel = bodyTransform(asset, car, baseModel);
@@ -1084,7 +1163,7 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
             if (camp) camp_->traceGeometry(*camp, add);
             else if (!scene.menu) add(ground_, identity, 1);
             const auto sceneTag = static_cast<unsigned>(scene.course) + 4u * static_cast<unsigned>(asset.model);
-            const PathView pathView{viewProjection, eye, lightDirection, lamps, camp ? camp->origin() : glm::dvec2(0.0),
+            const PathView pathView{viewProjection, eye, lightDirection, lamps, streetlights, camp ? camp->origin() : glm::dvec2(0.0),
                 {ovalStraightHalfLength, ovalTurnRadius, ovalRoadHalfWidth}, viewDistance, sceneTag, night, scene.menu,
                 graphics_.pathSamples(), car.setup};
             const float renderScale = graphics_.resolutionScale();
@@ -1152,6 +1231,7 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
     glUseProgram(program_);
     shadows_.bind(lighting);
     vehicleLights_.bind(lamps);
+    campLights_.bind(streetlights);
     glUniform1i(receivesVehicleLights_, castLights);
     glUniform1i(sceneReflections_, GL_FALSE);
     glActiveTexture(GL_TEXTURE6);
@@ -1174,7 +1254,7 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
         const float exhaustFlow = electricOnly(asset.model, car) ? 0.0f : isTurbine(asset.model, car.setup.engine)
             ? car.turbineExhaustFlow()
             : car.engineLoad * glm::smoothstep(0.08f, 0.8f, rpmFraction);
-        camp_->grass().draw(viewProjection, lighting, lamps, lightDirection, eye, camp->origin(), scene.time, night,
+        camp_->grass().draw(viewProjection, lighting, lamps, streetlights, lightDirection, eye, camp->origin(), scene.time, night,
                            outlets, bodyModel, exhaustFlow);
         glUseProgram(program_);
     };
@@ -1260,7 +1340,7 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
     }
     if (camp) {
         const auto& quality = camp_->quality();
-        post_.renderCampFog(glm::inverse(viewProjection), eye, lighting, lightDirection, camp->origin(), car.position.y,
+        post_.renderCampFog(glm::inverse(viewProjection), eye, lighting, streetlights, lightDirection, camp->origin(), car.position.y,
                             scene.time, night, quality.fogScale, quality.fogSteps, viewDistance);
     }
     const glm::vec4 projectedSun = viewProjection * glm::vec4(lightDirection, 0.0f);

@@ -2,6 +2,7 @@
 
 #include <array>
 
+#include "camp_lights.hpp"
 #include "graphics.hpp"
 #include <glm/glm.hpp>
 
@@ -59,7 +60,7 @@ public:
     void begin(int width, int height, float scale);
     GLuint captureReflections(const glm::mat4& projection, float logRange);
     void renderCampFog(const glm::mat4& clipToWorld, const glm::vec3& eye, const SceneShadows& shadows,
-                       const glm::vec3& lightDirection, glm::dvec2 origin, float groundHeight,
+                       const CampLights& streetlights, const glm::vec3& lightDirection, glm::dvec2 origin, float groundHeight,
                        float time, bool night, float resolutionScale, int steps, float viewDistance);
     void present(const glm::vec3& sunScreen, float speedEffect, const glm::vec3& ripple, bool menu, bool bloom,
                  const glm::vec4& jetScreen = glm::vec4(0.0f));
@@ -99,6 +100,7 @@ private:
     GLint fogClip_ = -1;
     GLint fogEye_ = -1;
     ShadowSampling fogShadows_;
+    CampLightUniforms fogStreetlights_;
     GLint fogLightDirection_ = -1;
     GLint fogGroundHeight_ = -1;
     GLint fogPhase_ = -1;

@@ -23,6 +23,7 @@ cbuffer View : register(b0) {
     float4 sunNight;
     float4 lampDirection;
     float4 lamps[4];
+    float4 streetlights[4];
     float4 oval;
     uint4 frame; // width, height, random seed, history mode
     uint4 mode;  // course, studio, current guide bank, samples per pixel
@@ -290,6 +291,20 @@ float3 Direct(Bsdf material, float3 position, float3 normal, float3 geometric, f
         float3 direction = Around(sunNight.xyz, lerp(0.9998, 1, Random(seed)), 2 * Pi * Random(seed));
         float3 response = LitSurface(material, position, normal, geometric, view, direction, eyeDistance.w);
         light += response * (sunNight.w ? float3(0.50, 0.68, 1.05) : float3(3.7, 3.25, 2.65));
+    }
+    for (uint i = 0; i < 4; ++i) {
+        float4 lamp = streetlights[i];
+        if (lamp.w <= 0) break;
+        float3 offset = lamp.xyz - position;
+        float distanceSquared = dot(offset, offset);
+        if (distanceSquared >= 729 || distanceSquared < 0.01) continue;
+        float range = sqrt(distanceSquared);
+        float3 direction = offset / range;
+        float cone = smoothstep(0.20, 0.72, direction.y);
+        if (cone <= 0) continue;
+        float reach = 1 - smoothstep(14, 27, range);
+        float3 response = LitSurface(material, position, normal, geometric, view, direction, range - 0.03);
+        light += response * float3(1, 0.70, 0.36) * (Pi * lamp.w * cone * reach / (1 + distanceSquared * 0.11));
     }
     if (lamps[0].w + lamps[1].w + lamps[2].w + lamps[3].w > 0) {
         uint index = min(3, uint(Random(seed) * 4));

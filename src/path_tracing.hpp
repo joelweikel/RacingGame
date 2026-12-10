@@ -1,6 +1,7 @@
 #pragma once
 
 #include "car.hpp"
+#include "camp_lights.hpp"
 #include "vehicle_lights.hpp"
 
 struct PathInstance {
@@ -17,6 +18,7 @@ struct PathView {
     glm::vec3 eye{0.0f};
     glm::vec3 sun{0.0f, 1.0f, 0.0f};
     VehicleLights lights;
+    CampLights streetlights{};
     glm::dvec2 origin{0.0};
     glm::vec3 oval{0.0f};
     float distance = 0.0f;

@@ -959,13 +959,15 @@ void smokeTestCampTrees(const CampWorld& camp)
         ++trees;
         const auto sameTree = [&](const CampPlacement& other) {
             return other.kind == CampProp::Tree && other.center.x == tree.center.x && other.center.z == tree.center.z &&
-                   other.size == tree.size && other.treeVariant == tree.treeVariant && other.treeRotation == tree.treeRotation;
+                   other.size == tree.size && other.treeVariant == tree.treeVariant && other.rotation == tree.rotation;
         };
         if (tree.treeVariant >= campTreeVariantCount || std::none_of(full.props.begin(), full.props.end(), sameTree)) {
             throw std::runtime_error("Camp tree identity changed across terrain detail levels");
         }
     }
-    if (trees == 0 || trees >= full.props.size()) throw std::runtime_error("Distant camp trees were not thinned");
+    if (full.props.size() < 260 || trees == 0 || trees >= full.props.size() / 3) {
+        throw std::runtime_error("Camp forest density or distance thinning is out of range");
+    }
 
     const auto detailed = buildCampTrees(0);
     const auto simple = buildCampTrees(1);
@@ -1044,6 +1046,22 @@ void smokeTestCamp(const CarAsset& asset, Renderer& renderer, TireEffects& effec
     }
     const auto first = camp.buildChunk({0, 0});
     const auto next = camp.buildChunk({1, 0});
+    const auto streetlight = std::find_if(first.props.begin(), first.props.end(), [](const auto& prop) {
+        return prop.kind == CampProp::Streetlight;
+    });
+    if (streetlight == first.props.end()) throw std::runtime_error("Camp entrance streetlight was not generated");
+    const glm::vec3 pole = camp.localOrigin(first.origin) + streetlight->center;
+    const glm::vec3 arm{std::sin(streetlight->rotation), 0.0f, std::cos(streetlight->rotation)};
+    if (camp.surface(pole).surface == GroundSurface::Asphalt ||
+        camp.surface(pole + arm * campStreetlightArm).surface != GroundSurface::Asphalt) {
+        throw std::runtime_error("Camp streetlight does not extend over the road from the shoulder");
+    }
+    glm::vec3 lampImpact = pole - arm * 0.25f;
+    glm::vec3 lampVelocity = arm * 6.0f;
+    camp.collide(lampImpact, lampVelocity);
+    if (glm::dot(pole - lampImpact, arm) <= 1.0f || glm::dot(lampVelocity, arm) > 0.0f) {
+        throw std::runtime_error("Camp streetlight pole did not stop a collision");
+    }
     const auto position = [&](const CampChunk& chunk, const Vertex& vertex) {
         return camp.localOrigin(chunk.origin) + vertex.position;
     };

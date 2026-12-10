@@ -123,6 +123,7 @@ private:
     GLint sceneReflections_ = -1;
     GLint reflectionLogRange_ = -1;
     VehicleLightUniforms vehicleLights_;
+    CampLightUniforms campLights_;
     GLint groundHeight_ = -1;
     GLint surface_ = -1;
     GLint clearcoatRoughness_ = -1;
