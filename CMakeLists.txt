@@ -34,6 +34,7 @@ set_target_properties(RacingGame PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BI
 set(car_asset "${CMAKE_CURRENT_SOURCE_DIR}/assets/cars.glb")
 file(GLOB gale_asset CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/gale.glb")
 set(ui_assets
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/map-previews.jpg"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/Barlow-SemiBold.ttf"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/BarlowCondensed-ExtraBoldItalic.ttf"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/Barlow-OFL.txt"

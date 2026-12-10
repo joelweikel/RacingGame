@@ -65,7 +65,12 @@ UiBox graphicsBox(int i)
     return {96, 231.0f + i * (graphicsRows == 6 ? 64.0f : 76.0f), 1080, graphicsRows == 6 ? 60.0f : 66.0f};
 }
 UiBox creditBox(int i) { return {96, 240.0f + i * 55.0f, 324, 44}; }
-constexpr UiBox goButton{842, 560, 358, 70};
+constexpr UiBox mapPreviewPanel{592, 201, 608, 362};
+constexpr UiBox mapPreviewPhoto{605, 218, 582, 327.375f};
+constexpr UiBox mapOverlay{332, 72, 616, 575};
+constexpr UiBox mapOverlayPhoto{356, 185, 568, 319.5f};
+constexpr UiBox mapCancelButton{356, 548, 176, 70};
+constexpr UiBox mapStartButton{548, 548, 376, 70};
 constexpr std::array courses{Course::TestGrid, Course::DustlineOval, Course::DerelictCamp, Course::Autobahn};
 constexpr UiBox startButton{72, 488, 340, 72};
 constexpr UiBox garagePreview{550, 105, 650, 315};
@@ -263,17 +268,6 @@ void logo(UiDraw& ui, float y)
     ui.text("RACER", {73, y + 112}, 112, buttonBlue, italic);
 }
 
-void frameCorners(UiDraw& ui, UiBox b, glm::vec4 color)
-{
-    for (const float x : {-1.0f, 1.0f}) {
-        for (const float y : {-1.0f, 1.0f}) {
-            const auto p = b.center() + glm::vec2(x * b.w, y * b.h) * 0.5f;
-            ui.line(p, p - glm::vec2(x * 23, 0), 2, color);
-            ui.line(p, p - glm::vec2(0, y * 15), 2, color);
-        }
-    }
-}
-
 std::string_view drivetrain(const CarSpec& spec)
 {
     return spec.rearDriveFraction == 1.0f ? "RWD" : "AWD";
@@ -359,95 +353,6 @@ void driveSplit(UiDraw& ui, const CarSpec& spec, bool turbine, float y)
         const float x = bar.x + 5 + i * 20.6f;
         const auto fill = i < (100 - rear) / 5 ? pale : uiAccentBlue;
         ui.roundedGradient({x, bar.y + 4, 17, 16}, 3, fill, opacity(fill, 0.58f));
-    }
-}
-
-void drawCourse(UiDraw& ui, Course course, float time)
-{
-    const bool oval = course == Course::DustlineOval;
-    constexpr UiBox bounds{596, 158, 604, 382};
-    constexpr UiBox map{611, 173, 574, 352};
-    const auto line = opacity(pale, 0.14f);
-    panel(ui, bounds);
-    ui.roundedGradient(map, 10, dark, ink);
-    for (int x = 630; x < 1182; x += 24) ui.line({x, 189}, {x, 509}, 1, line);
-    for (int y = 190; y < 522; y += 24) ui.line({625, y}, {1171, y}, 1, line);
-    frameCorners(ui, {623, 189, 550, 322}, opacity(pale, 0.4f));
-    if (oval) {
-        const auto route = [&](float width, glm::vec4 fill) {
-            ui.line({790, 295}, {1006, 295}, width, fill);
-            ui.line({790, 435}, {1006, 435}, width, fill);
-            ui.arc({790, 365}, {70, 70}, pi * 0.5f, pi * 1.5f, width, fill);
-            ui.arc({1006, 365}, {70, 70}, -pi * 0.5f, pi * 0.5f, width, fill);
-        };
-        route(33, opacity(uiAccentBlue, 0.30f));
-        route(26, uiAccentBlue);
-        route(21, ink);
-        route(2, opacity(pale, 0.48f));
-        for (int i = 0; i < 8; ++i) {
-            ui.rect({922.0f + 5.0f * (i % 2), 425.0f + 5.0f * (i / 2), 5, 5},
-                    (i + i / 2) % 2 == 0 ? white : ink);
-        }
-        constexpr float straight = 216, turn = pi * 70;
-        const float lap = std::fmod(time * 97.0f, 2 * (straight + turn));
-        const float direction = lap < straight + turn ? 1.0f : -1.0f;
-        const float s = std::fmod(lap, straight + turn);
-        glm::vec2 marker;
-        if (s < straight) {
-            marker = glm::vec2(898, 365) + direction * glm::vec2(s - straight * 0.5f, -70);
-        } else {
-            const float angle = (s - straight) / 70 - pi * 0.5f;
-            marker = glm::vec2(898, 365) +
-                     direction * (glm::vec2(straight * 0.5f, 0) + 70.0f * glm::vec2(std::cos(angle), std::sin(angle)));
-        }
-        spark(ui, marker, 5, white, true);
-    } else if (course == Course::Autobahn) {
-        const auto point = [](float t, float lane) {
-            const float x = (t - 0.16f) * autobahnRepeat * 1.26f;
-            const float y = (autobahnCenter(x) - autobahnBend) * 0.68f;
-            return glm::vec2{658.0f + t * 482.0f, 351.0f + y + lane};
-        };
-        constexpr int segments = 48;
-        const auto strip = [&](float offset, float width, glm::vec4 color, bool dashed = false) {
-            for (int i = 0; i < segments; ++i) {
-                if (dashed && i % 2 != 0) continue;
-                const float from = static_cast<float>(i) / segments;
-                const float to = static_cast<float>(i + 1) / segments;
-                const float top = offset - width * 0.5f;
-                const float bottom = offset + width * 0.5f;
-                ui.poly({point(from, top), point(to, top), point(to, bottom), point(from, bottom)}, color);
-            }
-        };
-        strip(0, 42, opacity(uiAccentBlue, 0.24f));
-        strip(0, 35, ink);
-        for (const float edge : {-14.0f, -2.0f, 2.0f, 14.0f}) strip(edge, 1.3f, opacity(pale, 0.70f));
-        for (const float lane : {-8.0f, 8.0f}) strip(lane, 1.3f, pale, true);
-        spark(ui, point(std::fmod(time * 0.24f, 1.0f), 11.0f), 4, white, true);
-    } else if (course == Course::DerelictCamp) {
-        constexpr std::array<glm::vec2, 8> route{{{696, 493}, {766, 416}, {889, 430}, {991, 375},
-                                                {952, 313}, {819, 327}, {771, 280}, {871, 218}}};
-        for (std::size_t i = 1; i < route.size(); ++i) {
-            ui.line(route[i - 1], route[i], 13, opacity(uiAccentBlue, 0.3f));
-            ui.line(route[i - 1], route[i], 3, uiAccentBlue);
-        }
-        ui.line({958, 393}, {1069, 447}, 2, opacity(pale, 0.7f));
-        ui.rect({1066, 443, 12, 9}, pale);
-        ui.text("Camp", {1087, 436}, 19, pale);
-        const float path = std::fmod(time * 1.8f, static_cast<float>(route.size() - 1));
-        const auto i = static_cast<std::size_t>(path);
-        spark(ui, glm::mix(route[i], route[i + 1], path - static_cast<float>(i)), 5, white, true);
-    } else {
-        constexpr glm::vec2 center{898, 365};
-        ui.circle(center, 40, opacity(uiAccentBlue, 0.11f));
-        for (float radius : {40.0f, 79.0f, 118.0f}) {
-            ui.arc(center, {radius, radius}, 0, pi * 2, 1.5f, opacity(pale, 0.28f));
-        }
-        ui.line({898, 235}, {898, 495}, 1, opacity(pale, 0.52f));
-        ui.line({711, 365}, {1085, 365}, 1, opacity(pale, 0.52f));
-        const float heading = time * 0.85f;
-        ui.arc(center, {118, 118}, heading - 0.36f, heading, 2.5f, uiAccentBlue);
-        ui.line(center, center + 118.0f * glm::vec2(std::cos(heading), std::sin(heading)), 1.5f, opacity(uiAccentBlue, 0.72f));
-        spark(ui, center, 6.0f + std::sin(time * 4.0f) * 1.2f, uiAccentBlue, true);
     }
 }
 
@@ -588,6 +493,7 @@ void Menu::open(Screen next)
     screen_ = pending_ = next;
     entered_ = time_;
     capture_ = -1;
+    mapStartOpen_ = false;
     focus_ = next == Screen::Cars ? static_cast<int>(std::find(cars_.begin(), cars_.end(), selectedCar_) - cars_.begin()) :
              next == Screen::Maps ? static_cast<int>(std::find(courses.begin(), courses.end(), course_) - courses.begin()) :
              next == Screen::Garage ? garageContinue : next == Screen::Settings ? -1 : 0;
@@ -642,6 +548,25 @@ void Menu::update(Controls& controls, glm::vec2 cursor, float dt)
         if (input.confirm || input.click || controls.justPressed(Action::Pause)) transition(Screen::Main, startButton.center());
         return;
     }
+    if (mapStartOpen_) {
+        if (input.back || (input.click && (!mapOverlay.contains(cursor) || mapCancelButton.contains(cursor)))) {
+            mapStartOpen_ = false;
+            return;
+        }
+        if (input.left || input.up) mapStartFocused_ = false;
+        if (input.right || input.down) mapStartFocused_ = true;
+        if (input.mouseMoved) {
+            if (mapStartButton.contains(cursor)) mapStartFocused_ = true;
+            if (mapCancelButton.contains(cursor)) mapStartFocused_ = false;
+        }
+        if ((input.click && mapStartButton.contains(cursor)) || (input.confirm && mapStartFocused_)) {
+            mapStartFocused_ = true;
+            transition(Screen::Drive, mapStartButton.center());
+        } else if (input.confirm) {
+            mapStartOpen_ = false;
+        }
+        return;
+    }
     if (input.back || (input.click && screen_ != Screen::Main && backButton.contains(cursor))) {
         switch (screen_) {
         case Screen::Settings: open(settingsReturn_); break;
@@ -679,16 +604,13 @@ void Menu::update(Controls& controls, glm::vec2 cursor, float dt)
         for (int i = 0; i < size; ++i) {
             if (option(i).contains(cursor)) {
                 focus_ = i;
-                activated |= input.click && screen_ != Screen::Maps;
+                activated |= input.click;
                 break;
             }
         }
     }
     if (screen_ == Screen::Cars) selectedCar_ = cars_[focus_];
-    if (screen_ == Screen::Maps) {
-        course_ = courses[focus_];
-        if (input.click && goButton.contains(cursor)) activated = true;
-    }
+    if (screen_ == Screen::Maps) course_ = courses[focus_];
     if (screen_ == Screen::Garage && updateGarage(input, cursor, dt, activated)) return;
     if (!activated) return;
 
@@ -699,7 +621,10 @@ void Menu::update(Controls& controls, glm::vec2 cursor, float dt)
         break;
     case Screen::Cars: open(Screen::Garage); break;
     case Screen::Garage: open(Screen::Maps); break;
-    case Screen::Maps: transition(Screen::Drive, goButton.center()); break;
+    case Screen::Maps:
+        mapStartOpen_ = true;
+        mapStartFocused_ = true;
+        break;
     case Screen::Pause:
         if (focus_ == 0) open(Screen::Drive);
         if (focus_ == 1) { startingRace_ = true; open(Screen::Drive); }
@@ -1132,10 +1057,8 @@ void Menu::draw(UiDraw& ui, const Controls& controls) const
             button(ui, option(i), courseName(choice), focus_ == i, time_,
                    choice == Course::DustlineOval ? Icon::Oval : Icon::Map, descriptions[i]);
         }
-        drawCourse(ui, course_, time_);
-        const bool freeDrive = course_ == Course::DerelictCamp || course_ == Course::Autobahn;
-        button(ui, goButton, freeDrive ? "Start drive" : "Start race",
-               true, time_, Icon::Play, pad ? "Press A" : "Press Enter", press, true);
+        panel(ui, mapPreviewPanel);
+        ui.mapPreview(mapPreviewPhoto, course_);
         panel(ui, {72, 540, 456, 81});
         icon(ui, Icon::Car, {104, 581}, uiAccentBlue);
         ui.text(spec.name, {133, 562}, 39, white, italic);
@@ -1144,7 +1067,17 @@ void Menu::draw(UiDraw& ui, const Controls& controls) const
     }
     if (screen_ == Screen::Main || screen_ == Screen::Cars || screen_ == Screen::Maps) {
         keyHint(ui, {72, 662}, pad ? "D-pad / Stick" : "Arrow keys", "Select");
-        if (screen_ != Screen::Maps) keyHint(ui, {253, 662}, pad ? "A" : "Enter", "Confirm");
+        keyHint(ui, {253, 662}, pad ? "A" : "Enter", screen_ == Screen::Maps ? "Open map" : "Confirm");
+    }
+    if (mapStartOpen_) {
+        ui.scrim({0.016f, 0.023f, 0.033f, 0.76f});
+        panel(ui, mapOverlay, 24);
+        ui.text(courseName(course_), {356, 106}, 59, white, italic);
+        ui.mapPreview(mapOverlayPhoto, course_);
+        const bool freeDrive = course_ == Course::DerelictCamp || course_ == Course::Autobahn;
+        button(ui, mapCancelButton, "Cancel", !mapStartFocused_, time_, Icon::Exit, pad ? "B" : "Esc");
+        button(ui, mapStartButton, freeDrive ? "Start drive" : "Start race", mapStartFocused_,
+               time_, Icon::Play, pad ? "Press A" : "Press Enter", press, mapStartFocused_);
     }
     if (age >= 0.0f && age < 0.55f) {
         const float flash = std::max(0.0f, 1.0f - age / 0.55f);

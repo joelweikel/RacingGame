@@ -3,12 +3,15 @@
 
 #define STB_TRUETYPE_IMPLEMENTATION
 #include <stb_truetype.h>
+#define STBI_NO_STDIO
+#include <stb_image.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <stdexcept>
 #include <string>
 
@@ -43,25 +46,34 @@ constexpr auto vertexShader = R"glsl(
 layout(location = 0) in vec2 position;
 layout(location = 1) in vec2 uv;
 layout(location = 2) in vec4 color;
+layout(location = 3) in float preview;
 uniform vec2 uViewport;
 uniform vec2 uOrigin;
 uniform float uScale;
 out vec2 texCoord;
 out vec4 tint;
+flat out float mapImage;
 void main() {
     vec2 p = (uOrigin + position * uScale) / uViewport;
     gl_Position = vec4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);
     texCoord = uv;
     tint = color;
+    mapImage = preview;
 }
 )glsl";
 
 constexpr auto fragmentShader = R"glsl(
 in vec2 texCoord;
 in vec4 tint;
+flat in float mapImage;
 uniform sampler2D uAtlas;
+uniform sampler2D uPreviews;
 out vec4 pixelColor;
 void main() {
+    if (mapImage > 0.5) {
+        pixelColor = vec4(texture(uPreviews, texCoord).rgb, 1.0);
+        return;
+    }
     float coverage = texCoord.x < 0.0 ? 1.0 : texture(uAtlas, texCoord).r;
     pixelColor = vec4(tint.rgb, tint.a * coverage);
 }
@@ -97,6 +109,17 @@ glm::vec2 polar(float angle)
 
 UiDraw::UiDraw(const std::filesystem::path& assets)
 {
+    std::ifstream previewFile(assets / "map-previews.jpg", std::ios::binary);
+    const std::vector<unsigned char> previewBytes((std::istreambuf_iterator<char>(previewFile)), {});
+    int previewWidth = 0, previewHeight = 0;
+    const std::unique_ptr<unsigned char, decltype(&stbi_image_free)> previewPixels(
+        previewBytes.empty() ? nullptr : stbi_load_from_memory(previewBytes.data(), static_cast<int>(previewBytes.size()),
+            &previewWidth, &previewHeight, nullptr, 4), stbi_image_free);
+    if (!previewPixels || previewWidth % 2 || previewHeight % 2) {
+        throw std::runtime_error("Could not load the map preview images");
+    }
+    previewTexel_ = 1.0f / glm::vec2(previewWidth, previewHeight);
+
     constexpr int atlasSize = 1024;
     std::vector<unsigned char> bitmap(atlasSize * atlasSize);
     stbtt_pack_context pack{};
@@ -143,6 +166,8 @@ UiDraw::UiDraw(const std::filesystem::path& assets)
     viewportUniform_ = glGetUniformLocation(program_, "uViewport");
     scaleUniform_ = glGetUniformLocation(program_, "uScale");
     originUniform_ = glGetUniformLocation(program_, "uOrigin");
+    glUseProgram(program_);
+    glUniform1i(glGetUniformLocation(program_, "uPreviews"), 1);
     blurStep_ = glGetUniformLocation(blurProgram_, "uStep");
     glGenFramebuffers(static_cast<GLsizei>(bloomFrames_.size()), bloomFrames_.data());
     glGenTextures(static_cast<GLsizei>(bloomTextures_.size()), bloomTextures_.data());
@@ -152,6 +177,11 @@ UiDraw::UiDraw(const std::filesystem::path& assets)
     glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, atlasSize, atlasSize, 0, GL_RED, GL_UNSIGNED_BYTE, bitmap.data());
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glGenTextures(1, &previews_);
+    glBindTexture(GL_TEXTURE_2D, previews_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, previewWidth, previewHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, previewPixels.get());
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glGenVertexArrays(1, &vao_);
     glGenBuffers(1, &buffer_);
     glBindVertexArray(vao_);
@@ -159,9 +189,11 @@ UiDraw::UiDraw(const std::filesystem::path& assets)
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<const void*>(offsetof(Vertex, position)));
     glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<const void*>(offsetof(Vertex, uv)));
     glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<const void*>(offsetof(Vertex, color)));
+    glVertexAttribPointer(3, 1, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<const void*>(offsetof(Vertex, preview)));
     glEnableVertexAttribArray(0);
     glEnableVertexAttribArray(1);
     glEnableVertexAttribArray(2);
+    glEnableVertexAttribArray(3);
     glBindVertexArray(0);
 }
 
@@ -170,6 +202,7 @@ UiDraw::~UiDraw()
     glDeleteFramebuffers(static_cast<GLsizei>(bloomFrames_.size()), bloomFrames_.data());
     glDeleteTextures(static_cast<GLsizei>(bloomTextures_.size()), bloomTextures_.data());
     glDeleteTextures(1, &atlas_);
+    glDeleteTextures(1, &previews_);
     glDeleteVertexArrays(1, &vao_);
     glDeleteBuffers(1, &buffer_);
     glDeleteProgram(program_);
@@ -212,6 +245,8 @@ void UiDraw::drawVertices(const std::vector<Vertex>& vertices) const
     glUniform2f(viewportUniform_, viewport_.x, viewport_.y);
     glUniform2f(originUniform_, origin_.x, origin_.y);
     glUniform1f(scaleUniform_, scale_);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, previews_);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, atlas_);
     glBindVertexArray(vao_);
@@ -277,6 +312,25 @@ void UiDraw::drawBloom()
 void UiDraw::quad(const Vertex& a, const Vertex& b, const Vertex& c, const Vertex& d)
 {
     vertices_.insert(vertices_.end(), {a, b, c, a, c, d});
+}
+
+void UiDraw::scrim(glm::vec4 color)
+{
+    for (auto& light : lights_) light.color.a *= 1.0f - color.a;
+    rect(viewportBounds(), color);
+}
+
+void UiDraw::mapPreview(UiBox box, Course course)
+{
+    const auto cell = static_cast<int>(course);
+    const auto tile = 0.5f * glm::vec2(cell % 2, cell / 2);
+    const auto low = tile + previewTexel_ * 0.5f;
+    const auto high = tile + 0.5f - previewTexel_ * 0.5f;
+    const glm::vec4 white(1.0f);
+    quad({{box.x, box.y}, low, white, 1.0f},
+         {{box.x + box.w, box.y}, {high.x, low.y}, white, 1.0f},
+         {{box.x + box.w, box.y + box.h}, high, white, 1.0f},
+         {{box.x, box.y + box.h}, {low.x, high.y}, white, 1.0f});
 }
 
 void UiDraw::triangle(glm::vec2 a, glm::vec2 b, glm::vec2 c, glm::vec4 color)

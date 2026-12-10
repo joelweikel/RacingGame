@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics.hpp"
+#include "course.hpp"
 
 #include <array>
 #include <filesystem>
@@ -34,6 +35,8 @@ public:
     UiBox viewportBounds() const;
     void finish();
     void rect(UiBox box, glm::vec4 color);
+    void scrim(glm::vec4 color);
+    void mapPreview(UiBox box, Course course);
     void gradient(UiBox box, glm::vec4 top, glm::vec4 bottom);
     void roundedGradient(UiBox box, float radius, glm::vec4 start, glm::vec4 end, bool horizontal = false);
     void beveled(UiBox box, float radius, glm::vec4 top, glm::vec4 bottom,
@@ -53,6 +56,7 @@ private:
     struct Vertex {
         glm::vec2 position, uv;
         glm::vec4 color;
+        float preview = 0.0f;
     };
     struct Glyph {
         glm::vec4 bounds, uv;
@@ -70,6 +74,8 @@ private:
     glm::ivec2 bloomSize_{0};
     float scale_ = 1.0f;
     GLuint program_ = 0, vao_ = 0, buffer_ = 0, atlas_ = 0;
+    GLuint previews_ = 0;
+    glm::vec2 previewTexel_{0.0f};
     GLuint blurProgram_ = 0;
     std::array<GLuint, 2> bloomFrames_{}, bloomTextures_{};
     GLint viewportUniform_ = -1, scaleUniform_ = -1, originUniform_ = -1;

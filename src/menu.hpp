@@ -44,6 +44,7 @@ private:
     Course course_ = Course::TestGrid;
     std::vector<CarModel> cars_;
     bool controllerBindings_ = true, startingRace_ = false;
+    bool mapStartOpen_ = false, mapStartFocused_ = true;
     int focus_ = 0, capture_ = -1;
     float time_ = 0.0f, entered_ = 0.0f, rippleAt_ = -10.0f, cancelHeld_ = 0.0f;
     glm::vec2 rippleOrigin_{0.0f};
