@@ -31,6 +31,10 @@ Click **Drive mode** in the HUD, press **V**, or click the right stick to cycle 
 
 In Derelict Camp, aim a nearby exhaust outlet at the grass to see it bend. Gasoline cars spit flames on high-RPM shifts under throttle. Floor the diesel from low boost to roll coal, and watch the boost gauge as the turbo spools.
 
+## Autobahn
+
+Choose **Autobahn** in Map Select for an endless four-lane highway raised above grassy hills with scattered trees. A concrete median and steel guardrails line the road. It starts at night with working headlights and street lamps. Press **N** to switch to daylight.
+
 ## Derelict Camp trees
 
 Select **Play â†’ Derelict Camp** for the endless mountain road. It starts at night. **N** toggles daylight on the default keyboard layout.
@@ -48,4 +52,4 @@ Derelict Camp generates its trees from the world seed. Nearby trees on Windows w
 
 Set **Path tracing** to **1**, **2**, or **4 samples** under **Settings → Graphics** for multi-bounce lighting, reflections, and glass. Higher settings reduce noise at the cost of GPU time. Still car previews accumulate samples until the view or car setup changes. The mode uses DXR 1.1, Shader Model 6.6, and Win32 OpenGL texture sharing. The Windows build compiles its shaders with DXC when available. The game defaults to raster rendering and uses it on unsupported hardware and in the browser. The light transport is based on the [NVIDIA RTXPT Intro Sample](https://github.com/NVIDIA-RTX/RTXPT/blob/main/Docs/intro-sample.md).
 
-Run `RacingGame.exe --path-tracing-smoke --gale` on a supported PC to check all three courses and compare Test Grid frame times at 1080p and 1440p.
+Run `RacingGame.exe --path-tracing-smoke --gale` on a supported PC to check all four courses and compare Test Grid frame times at 1080p and 1440p.

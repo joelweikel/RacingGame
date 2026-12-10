@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
 #include <utility>
 
 namespace {
@@ -63,11 +64,13 @@ double CampWorld::noise(double x, double z, std::uint32_t salt) const
 
 double CampWorld::roadCenter(double x) const
 {
+    if (autobahn()) return autobahnCenter(x);
     return 72.0 * noise(x / 142.0, 0.0, 3) + 16.0 * noise(x / 56.0, 0.0, 5);
 }
 
 double CampWorld::roadHeight(double x) const
 {
+    if (autobahn()) return 5.4 * std::sin(x / 380.0);
     return 18.0 * noise(x / 233.0, 0.0, 7) + 4.0 * noise(x / 75.0, 0.0, 11);
 }
 
@@ -93,6 +96,14 @@ float CampWorld::gravel(double x, double offset, const Campsite& site) const
 double CampWorld::height(double x, double z, double offset) const
 {
     const double road = roadHeight(x);
+    if (autobahn()) {
+        const double across = std::abs(offset) / std::hypot(1.0, autobahnSlope(x));
+        if (across <= 12.6) return road;
+        const double embankment = smooth(12.6, 23.0, across);
+        const double hills = smooth(24.0, 78.0, across) *
+            (8.0 + 25.0 * noise(x / 140.0, z / 117.0, 61) + 8.5 * noise(x / 54.0, z / 48.0, 67));
+        return road - 2.4 * embankment + hills;
+    }
     if (std::abs(offset) <= roadHalfWidth + 1.2) {
         return road;
     }
@@ -117,6 +128,9 @@ GroundContact groundContact(Course course, const CampWorld* camp, const glm::vec
         if (std::abs(glm::length(turn) - ovalTurnRadius) >= ovalRoadHalfWidth) {
             return {groundHeight, GroundSurface::Sand};
         }
+    } else if (course == Course::Autobahn &&
+               std::abs(autobahnRoadOffset(position.x, position.z)) >= autobahnRoadHalfWidth) {
+        return {groundHeight, GroundSurface::Dirt};
     }
     return {groundHeight, GroundSurface::Asphalt};
 }
@@ -146,7 +160,7 @@ double CampWorld::meshHeight(double x, double z, glm::vec2* slope, GroundSurface
     const double offset = z - mix(centerA, centerB, t);
     double low = std::floor(offset / terrainStep) * terrainStep;
     double high = low + terrainStep;
-    if (std::abs(offset) < 8.0) {
+    if (!autobahn() && std::abs(offset) < 8.0) {
         constexpr std::array<double, 5> roadColumns{-8.0, -roadHalfWidth, 0.0, roadHalfWidth, 8.0};
         const auto next = std::upper_bound(roadColumns.begin(), roadColumns.end(), offset);
         low = *(next - 1);
@@ -154,7 +168,9 @@ double CampWorld::meshHeight(double x, double z, glm::vec2* slope, GroundSurface
     }
     if (surface) {
         const double midpoint = (start + end) * 0.5;
-        *surface = surfaceMaterial(midpoint, (low + high) * 0.5, campsiteAt(midpoint));
+        *surface = autobahn()
+            ? (std::abs(autobahnRoadOffset(x, z)) < autobahnRoadHalfWidth ? GroundSurface::Asphalt : GroundSurface::Dirt)
+            : surfaceMaterial(midpoint, (low + high) * 0.5, campsiteAt(midpoint));
     }
     const double across = (offset - low) / (high - low);
     const double a = height(start, centerA + low, low);
@@ -197,8 +213,13 @@ std::vector<CampGrassPlant> CampWorld::buildGrass(CampTile tile, int samples, Gr
             const double x = origin.x + localX;
             const double z = origin.y + localZ;
             const double offset = z - roadCenter(x);
-            if (std::abs(offset) < roadHalfWidth + 0.37 || gravel(x, offset, campsiteAt(x)) > 0.12f) continue;
-            const double coverage = 0.67 + 0.65 * noise(x / 13.0, z / 13.0, 719);
+            if (autobahn()) {
+                if (std::abs(autobahnRoadOffset(x, z)) < autobahnGuardrailOffset + 0.48) continue;
+            } else if (std::abs(offset) < roadHalfWidth + 0.37 || gravel(x, offset, campsiteAt(x)) > 0.12f) {
+                continue;
+            }
+            const double patch = noise(x / 13.0, z / 13.0, 719);
+            const double coverage = autobahn() ? 0.49 + 0.55 * patch : 0.67 + 0.65 * patch;
             if (random(gx, gz, 727) > coverage) continue;
             glm::vec2 slope;
             const float y = static_cast<float>(meshHeight(x, z, &slope));
@@ -206,7 +227,8 @@ std::vector<CampGrassPlant> CampWorld::buildGrass(CampTile tile, int samples, Gr
             const float size = random(gx, gz, 733);
             const float shade = 0.65f * random(gx, gz, 743) + 0.35f * static_cast<float>(noise(x / 7.0, z / 7.0, 757));
             plants.push_back({{static_cast<float>(localX), y - 0.012f, static_cast<float>(localZ)}, slope,
-                0.16f + 0.67f * size, 0.15f + 0.14f * size, 6.2831853f * random(gx, gz, 739), shade});
+                0.16f + (autobahn() ? 0.37f : 0.67f) * size, 0.15f + 0.14f * size,
+                6.2831853f * random(gx, gz, 739), shade});
         }
     }
     return plants;
@@ -280,7 +302,8 @@ void CampWorld::trampleGrass(const CarAsset& asset, const CarState& car, float d
 
 glm::vec3 CampWorld::spawn() const
 {
-    const glm::vec3 position = localOrigin({0.0, roadCenter(0.0)});
+    const double lane = autobahn() ? autobahnSpawnLane : 0.0;
+    const glm::vec3 position = localOrigin({0.0, roadCenter(0.0) + lane});
     return {position.x, surface(position).height, position.z};
 }
 
@@ -347,6 +370,7 @@ CampChunk CampWorld::buildChunk(CampTile tile, int stride) const
         mesh.indices.insert(mesh.indices.end(), {a, b, c, a, c, d});
     };
     chunk.props = buildProps(tile, chunk.origin, stride);
+    if (autobahn() && tile[1] == 0) buildAutobahnBarriers(chunk);
     if (stride > 1 && tile[1] != 0) {
         const double spacing = stride * terrainStep;
         const int cells = 32 / stride;
@@ -420,6 +444,10 @@ CampChunk CampWorld::buildChunk(CampTile tile, int stride) const
     std::vector<double> offsets;
     for (int i = 0; i <= 32; ++i) {
         const double offset = firstOffset + i * terrainStep;
+        if (autobahn()) {
+            offsets.push_back(offset);
+            continue;
+        }
         if (tile[1] == 0 && std::abs(offset) == 4.0) continue;
         offsets.push_back(offset);
         if (tile[1] == 0 && offset == -8.0) offsets.push_back(-roadHalfWidth);
@@ -436,13 +464,13 @@ CampChunk CampWorld::buildChunk(CampTile tile, int stride) const
         const Campsite site = campsiteAt(x + terrainStep * 0.5);
         for (std::uint32_t column = 0; column + 1 < columns; ++column) {
             const double offset = (offsets[column] + offsets[column + 1]) * 0.5;
-            const auto material = surfaceMaterial(x + terrainStep * 0.5, offset, site);
+            const auto material = autobahn() ? GroundSurface::Dirt : surfaceMaterial(x + terrainStep * 0.5, offset, site);
             MeshPart& mesh = material == GroundSurface::Asphalt ? asphalt :
                              material == GroundSurface::Gravel ? gravelMesh : terrain;
             const auto start = static_cast<std::uint32_t>(row) * columns + column;
             quad(mesh, start, start + 1, start + columns + 1, start + columns);
         }
-        if (tile[1] == 0 && stride == 1 && row % 2 == 0) {
+        if (!autobahn() && tile[1] == 0 && stride == 1 && row % 2 == 0) {
             const auto start = static_cast<std::uint32_t>(paint.vertices.size());
             paint.vertices.insert(paint.vertices.end(), {makeVertex(x, -0.08, 0.026f), makeVertex(x, 0.08, 0.026f),
                 makeVertex(x + terrainStep, 0.08, 0.026f), makeVertex(x + terrainStep, -0.08, 0.026f)});
@@ -464,6 +492,50 @@ CampChunk CampWorld::buildChunk(CampTile tile, int stride) const
     return chunk;
 }
 
+void CampWorld::buildAutobahnBarriers(CampChunk& chunk) const
+{
+    chunk.structures.resize(2);
+    auto& concrete = chunk.structures[0];
+    concrete.surface.color = {0.40f, 0.39f, 0.36f};
+    concrete.surface.roughness = 0.87f;
+    auto& steel = chunk.structures[1];
+    steel.surface.color = {0.48f, 0.51f, 0.52f};
+    steel.surface.roughness = 0.46f;
+    steel.surface.metallic = 0.48f;
+
+    const auto segment = [&](MeshPart& mesh, double from, double to, float across, float side,
+                             std::initializer_list<glm::vec2> profile) {
+        const auto point = [&](double x, glm::vec2 shape) {
+            const double z = autobahnCenter(x) + (across + side * shape.x) * std::hypot(1.0, autobahnSlope(x));
+            return glm::vec3(x - chunk.origin.x, roadHeight(x) + shape.y, z - chunk.origin.y);
+        };
+        for (auto p = profile.begin(); p + 1 != profile.end(); ++p) {
+            const auto a = point(from, *p);
+            const auto b = point(from, *(p + 1));
+            const auto c = point(to, *(p + 1));
+            const auto d = point(to, *p);
+            const auto normal = glm::normalize(glm::cross(b - a, d - a));
+            const auto first = static_cast<std::uint32_t>(mesh.vertices.size());
+            mesh.vertices.insert(mesh.vertices.end(), {{a, normal}, {b, normal}, {c, normal}, {d, normal}});
+            mesh.indices.insert(mesh.indices.end(), {first, first + 1, first + 2, first, first + 2, first + 3});
+        }
+    };
+    constexpr float base = autobahnMedianBaseHalfWidth;
+    for (double x = chunk.origin.x; x < chunk.origin.x + tileSize; x += terrainStep) {
+        segment(concrete, x, x + terrainStep, 0.0f, 1.0f,
+            {{-base, -0.05f}, {-base, 0.14f}, {-0.17f, 0.41f}, {-0.125f, 0.80f}, {-0.087f, 0.85f},
+             {0.087f, 0.85f}, {0.125f, 0.80f}, {0.17f, 0.41f}, {base, 0.14f}, {base, -0.05f}});
+        for (const float side : {-1.0f, 1.0f}) {
+            const float edge = side * autobahnGuardrailOffset;
+            segment(steel, x, x + terrainStep, edge, side,
+                {{0.04f, 0.45f}, {-0.095f, 0.49f}, {-0.10f, 0.55f}, {0.007f, 0.60f},
+                 {-0.10f, 0.67f}, {-0.095f, 0.74f}, {0.04f, 0.78f}});
+            segment(steel, x + 1.93, x + 2.07, edge, side,
+                {{0.016f, -0.05f}, {0.016f, 0.70f}, {0.13f, 0.70f}, {0.13f, -0.05f}});
+        }
+    }
+}
+
 std::vector<CampPlacement> CampWorld::buildProps(CampTile tile, glm::dvec2 origin, int stride) const
 {
     std::vector<CampPlacement> props;
@@ -476,21 +548,38 @@ std::vector<CampPlacement> CampWorld::buildProps(CampTile tile, glm::dvec2 origi
             static_cast<float>(z - origin.y)}, size, lift < 0.1f});
         return props.back();
     };
-    constexpr int treeRows = 17;
-    constexpr double treeSpacing = tileSize / treeRows;
+    const int treeRows = autobahn() ? 5 : 17;
+    const double treeSpacing = tileSize / treeRows;
     props.reserve(treeRows * treeRows / stride + 10);
     for (int i = 0; i < treeRows * treeRows; ++i) {
         const auto sample = [&](std::uint32_t index) { return random(tile[0], tile[1], 1000u + 6u * i + index); };
         if (stride > 1 && sample(0) * stride > 0.72f) continue;
         const double x = firstX + treeSpacing * (i / treeRows + 0.16 + 0.68 * sample(1));
         const double offset = firstOffset + treeSpacing * (i % treeRows + 0.16 + 0.68 * sample(2));
-        if (std::abs(offset) < 8.7 || gravel(x, offset, campsiteAt(x)) > 0.12f) continue;
+        if (autobahn()) {
+            if (std::abs(offset) < 22.0 || random(tile[0], tile[1], 2990u + i) < 0.25f) continue;
+        } else if (std::abs(offset) < 8.7 || gravel(x, offset, campsiteAt(x)) > 0.12f) {
+            continue;
+        }
         const float size = 2.4f + 5.1f * sample(3);
         auto& tree = place(CampProp::Tree, x, offset, {size, size * 1.18f, size});
         tree.treeVariant = static_cast<std::size_t>(sample(4) * campTreeVariantCount);
         tree.rotation = 6.28318531f * sample(5);
     }
     if (tile[1] != 0) return props;
+    if (autobahn()) {
+        constexpr double spacing = 92.0;
+        for (auto section = cell(firstX, spacing); section <= cell(firstX + tileSize, spacing); ++section) {
+            const double x = section * spacing + 24.0 + 8.0 * random(section, 0, 411);
+            if (x < firstX || x >= firstX + tileSize) continue;
+            const double side = section % 2 == 0 ? 1.0 : -1.0;
+            const double slope = autobahnSlope(x);
+            const double offset = side * (autobahnGuardrailOffset + 1.08) * std::hypot(1.0, slope);
+            auto& lamp = place(CampProp::Streetlight, x, offset, {0.36f, campStreetlightHeight, 0.36f});
+            lamp.rotation = static_cast<float>(std::atan2(side * slope, -side));
+        }
+        return props;
+    }
 
     constexpr double lampSpacing = 176.0;
     constexpr double shoulder = 6.55;
@@ -527,7 +616,7 @@ std::vector<CampPlacement> CampWorld::buildProps(CampTile tile, glm::dvec2 origi
     return props;
 }
 
-void CampWorld::collide(glm::vec3& position, glm::vec3& velocity) const
+void CampWorld::collide(glm::vec3& position, glm::vec3& velocity, float dt) const
 {
     const auto tile = tileAt(position);
     if (obstacles_.empty() || collisionTile_ != tile) {
@@ -550,6 +639,22 @@ void CampWorld::collide(glm::vec3& position, glm::vec3& velocity) const
     glm::dvec2 center = origin_ + glm::dvec2(position.x, position.z);
     glm::vec2 motion{velocity.x, velocity.z};
     constexpr float carRadius = 0.87f;
+    if (autobahn()) {
+        const auto previous = center - glm::dvec2(motion) * static_cast<double>(dt);
+        const double previousAcross = autobahnRoadOffset(previous.x, previous.y);
+        const auto barrier = [&](double across, double halfWidth) {
+            const double side = std::copysign(1.0, previousAcross - across);
+            const double separation = side * (autobahnRoadOffset(center.x, center.y) - across);
+            const double clearance = carRadius + halfWidth;
+            if (separation >= clearance) return;
+            const auto normal = glm::normalize(glm::dvec2(-autobahnSlope(center.x), 1.0)) * side;
+            center += normal * (clearance - separation + 0.002);
+            motion -= glm::vec2(normal) * std::min(0.0f, glm::dot(motion, glm::vec2(normal))) * 1.12f;
+        };
+        barrier(0.0, autobahnMedianBaseHalfWidth);
+        barrier(-autobahnGuardrailOffset, autobahnGuardrailHalfWidth);
+        barrier(autobahnGuardrailOffset, autobahnGuardrailHalfWidth);
+    }
     for (const auto& obstacle : obstacles_) {
         const glm::vec2 difference(center - obstacle.center);
         const glm::vec2 overlap = obstacle.extent + carRadius - glm::abs(difference);

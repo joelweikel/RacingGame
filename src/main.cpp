@@ -496,6 +496,53 @@ void smokeTest(const CarAsset& asset, Renderer& renderer, TireEffects& effects, 
         throw std::runtime_error("Headlights or brake lights failed to illuminate the road");
     }
 
+    SceneView highway;
+    highway.course = Course::Autobahn;
+    CampWorld highwayWorld(6083u, Course::Autobahn);
+    highway.camp = &highwayWorld;
+    const auto highwayChunk = highwayWorld.buildChunk({0, 0});
+    const auto lamp = std::find_if(highwayChunk.props.begin(), highwayChunk.props.end(), [](const auto& prop) {
+        return prop.kind == CampProp::Streetlight;
+    });
+    if (highwayChunk.structures.size() != 2 || highwayChunk.structures[0].indices.empty() ||
+        highwayChunk.structures[1].indices.empty() || lamp == highwayChunk.props.end() ||
+        highwayWorld.surface(highwayWorld.spawn()).surface != GroundSurface::Asphalt ||
+        highwayWorld.surface({0, 0, 22}).height > highwayWorld.spawn().y - 1.9f) {
+        throw std::runtime_error("Autobahn terrain, barriers, or streetlights were not generated");
+    }
+    for (const float barrier : {-autobahnGuardrailOffset, 0.0f, autobahnGuardrailOffset}) {
+        const float direction = barrier < 0.0f ? -1.0f : 1.0f;
+        glm::vec3 impact{0.0f, 0.0f, barrier + direction * 0.35f};
+        glm::vec3 speed{75.0f, 0.0f, direction * 115.0f};
+        highwayWorld.collide(impact, speed, 1.0f / 60.0f);
+        if ((impact.z - barrier) * direction >= -0.9f || speed.z * direction > 0.0f || speed.x < 74.0f) {
+            throw std::runtime_error("An Autobahn barrier let the car through");
+        }
+    }
+    CampWorld streamedHighway = highwayWorld;
+    glm::vec3 distantRoad{1300.0f, 0.0f, static_cast<float>(autobahnCenter(1300.0) + autobahnSpawnLane)};
+    const auto terrainBefore = streamedHighway.surface(distantRoad);
+    streamedHighway.rebase(distantRoad);
+    const auto terrainAfter = streamedHighway.surface(distantRoad);
+    if (terrainBefore.surface != GroundSurface::Asphalt || terrainAfter.surface != terrainBefore.surface ||
+        std::abs(terrainAfter.height - terrainBefore.height) > 0.001f) {
+        throw std::runtime_error("Autobahn terrain shifted across a world origin change");
+    }
+    CarState highwayCar;
+    highwayCar.position = highwayWorld.spawn();
+    placeOnCampSurface(highwayCar, asset, highwayWorld);
+    renderer.render(asset, highwayCar, ChaseCamera{}, effects, width, height, true, highway);
+    const auto litHighway = readFrame();
+    renderer.render(unlit, highwayCar, ChaseCamera{}, effects, width, height, true, highway);
+    const auto unlitHighway = readFrame();
+    int litHighwayPixels = 0;
+    for (std::size_t pixel = 0; pixel < litHighway.size(); pixel += 4) {
+        if (litHighway[pixel] > unlitHighway[pixel] + 16) ++litHighwayPixels;
+    }
+    if (litHighwayPixels < 100 || glGetError() != GL_NO_ERROR) {
+        throw std::runtime_error("Autobahn headlights did not illuminate the highway");
+    }
+
     renderer.render(asset, parked, ChaseCamera{}, effects, width / 2, height / 2);
     renderer.render(asset, parked, ChaseCamera{}, effects, width, height);
     const int scanWidth = width / 2;
@@ -1204,6 +1251,7 @@ void smokeTestPathTracing(const CarAsset& asset)
     Renderer renderer(asset);
     TireEffects effects;
     CampWorld camp;
+    CampWorld highwayWorld(6083u, Course::Autobahn);
     CarState car;
     ChaseCamera camera;
     GraphicsSettings settings;
@@ -1224,7 +1272,7 @@ void smokeTestPathTracing(const CarAsset& asset)
         return pixels;
     };
 
-    for (const auto course : {Course::TestGrid, Course::DustlineOval, Course::DerelictCamp}) {
+    for (const auto course : {Course::TestGrid, Course::DustlineOval, Course::DerelictCamp, Course::Autobahn}) {
         SceneView scene;
         scene.course = course;
         car = {};
@@ -1233,6 +1281,11 @@ void smokeTestPathTracing(const CarAsset& asset)
             car.position = camp.spawn();
             car.heading = camp.spawnHeading();
             placeOnCampSurface(car, asset, camp);
+        } else if (course == Course::Autobahn) {
+            scene.camp = &highwayWorld;
+            const float x = 1023.6f;
+            car.position = {x, 0.0f, static_cast<float>(autobahnCenter(x) + autobahnSpawnLane)};
+            placeOnCampSurface(car, asset, highwayWorld);
         }
         settings.pathTracing = false;
         const auto raster = capture(scene, false);
@@ -1254,7 +1307,8 @@ void smokeTestPathTracing(const CarAsset& asset)
         camera.yaw += 0.2f;
         car.steering = 0.35f;
         car.position += forward(car.heading) * 0.8f;
-        if (scene.camp) placeOnCampSurface(car, asset, camp);
+        if (course == Course::Autobahn) highwayWorld.rebase(car.position);
+        if (scene.camp) placeOnCampSurface(car, asset, *scene.camp);
         for (auto& wheel : car.wheels) wheel.angle += 0.8f;
         draw(scene, true, 640, 360);
         draw(scene, false, 640, 360);
@@ -1356,11 +1410,14 @@ public:
                 camp = CampWorld(static_cast<std::uint32_t>(glfwGetTimerValue()));
             }
             reset();
-            night = menu.course() == Course::DerelictCamp;
+            night = menu.course() == Course::DerelictCamp || menu.course() == Course::Autobahn;
         }
 
         SceneView view = menu.scene(ui, width, height);
-        view.camp = !view.menu && view.course == Course::DerelictCamp ? &camp : nullptr;
+        if (!view.menu) {
+            if (view.course == Course::DerelictCamp) view.camp = &camp;
+            if (view.course == Course::Autobahn) view.camp = &autobahn;
+        }
         const auto model = menu.displayedCar();
         const std::size_t i = static_cast<std::size_t>(model);
         const CarAsset& asset = sceneAsset(model, i);
@@ -1394,7 +1451,8 @@ public:
                 accumulator -= fixedStep;
             }
             if (view.camp && (std::abs(car.position.x) >= 1024.0f || std::abs(car.position.z) >= 1024.0f)) {
-                effects.shiftOrigin(camp.rebase(car.position));
+                auto& world = view.course == Course::Autobahn ? autobahn : camp;
+                effects.shiftOrigin(world.rebase(car.position));
             }
             camera.updateSpeed(glm::length(car.velocity), dt);
         }
@@ -1446,12 +1504,13 @@ private:
     {
         car = {};
         car.setup = menu.setup(menu.playerCar());
-        if (menu.course() == Course::DerelictCamp) {
-            camp = CampWorld(camp.seed());
+        if (menu.course() == Course::DerelictCamp || menu.course() == Course::Autobahn) {
+            auto& world = menu.course() == Course::Autobahn ? autobahn : camp;
+            world = CampWorld(world.seed(), world.course());
             const auto model = menu.playerCar();
-            car.position = camp.spawn();
-            car.heading = camp.spawnHeading();
-            placeOnCampSurface(car, sceneAsset(model, static_cast<std::size_t>(model)), camp);
+            car.position = world.spawn();
+            car.heading = world.spawnHeading();
+            placeOnCampSurface(car, sceneAsset(model, static_cast<std::size_t>(model)), world);
         }
         camera = {};
         effects.clear();
@@ -1478,6 +1537,7 @@ private:
     TitleDrift titleDrift;
     GameAudio audio;
     CampWorld camp;
+    CampWorld autobahn{6083u, Course::Autobahn};
     CarState car;
     ChaseCamera camera;
     CameraInput cameraInput;

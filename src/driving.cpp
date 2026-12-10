@@ -650,7 +650,7 @@ void drive(CarState& car, const CarAsset& asset, const DriveInput& input, float 
     car.position += car.velocity * dt;
     car.heading = std::remainder(car.heading + car.yawRate * dt, tau);
     if (camp) {
-        camp->collide(car.position, car.velocity);
+        camp->collide(car.position, car.velocity, dt);
         placeOnCampSurface(car, asset, *camp);
     }
     if (maelstrom) limitSuspensionTravel(car, asset, spec, dt);

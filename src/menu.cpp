@@ -66,7 +66,7 @@ UiBox graphicsBox(int i)
 }
 UiBox creditBox(int i) { return {96, 240.0f + i * 55.0f, 324, 44}; }
 constexpr UiBox goButton{842, 560, 358, 70};
-constexpr std::array courses{Course::TestGrid, Course::DustlineOval, Course::DerelictCamp};
+constexpr std::array courses{Course::TestGrid, Course::DustlineOval, Course::DerelictCamp, Course::Autobahn};
 constexpr UiBox startButton{72, 488, 340, 72};
 constexpr UiBox garagePreview{550, 105, 650, 315};
 constexpr int engineRow = 6;
@@ -401,6 +401,28 @@ void drawCourse(UiDraw& ui, Course course, float time)
                      direction * (glm::vec2(straight * 0.5f, 0) + 70.0f * glm::vec2(std::cos(angle), std::sin(angle)));
         }
         spark(ui, marker, 5, white, true);
+    } else if (course == Course::Autobahn) {
+        const auto point = [](float t, float lane) {
+            const float x = (t - 0.16f) * autobahnRepeat * 1.26f;
+            const float y = (autobahnCenter(x) - autobahnBend) * 0.68f;
+            return glm::vec2{658.0f + t * 482.0f, 351.0f + y + lane};
+        };
+        constexpr int segments = 48;
+        const auto strip = [&](float offset, float width, glm::vec4 color, bool dashed = false) {
+            for (int i = 0; i < segments; ++i) {
+                if (dashed && i % 2 != 0) continue;
+                const float from = static_cast<float>(i) / segments;
+                const float to = static_cast<float>(i + 1) / segments;
+                const float top = offset - width * 0.5f;
+                const float bottom = offset + width * 0.5f;
+                ui.poly({point(from, top), point(to, top), point(to, bottom), point(from, bottom)}, color);
+            }
+        };
+        strip(0, 42, opacity(uiAccentBlue, 0.24f));
+        strip(0, 35, ink);
+        for (const float edge : {-14.0f, -2.0f, 2.0f, 14.0f}) strip(edge, 1.3f, opacity(pale, 0.70f));
+        for (const float lane : {-8.0f, 8.0f}) strip(lane, 1.3f, pale, true);
+        spark(ui, point(std::fmod(time * 0.24f, 1.0f), 11.0f), 4, white, true);
     } else if (course == Course::DerelictCamp) {
         constexpr std::array<glm::vec2, 8> route{{{696, 493}, {766, 416}, {889, 430}, {991, 375},
                                                 {952, 313}, {819, 327}, {771, 280}, {871, 218}}};
@@ -434,6 +456,7 @@ void drawCourse(UiDraw& ui, Course course, float time)
 std::string_view courseName(Course course)
 {
     switch (course) {
+    case Course::Autobahn: return "Autobahn";
     case Course::DerelictCamp: return "Derelict Camp";
     case Course::DustlineOval: return "Dustline Oval";
     default: return "Test Grid";
@@ -1103,15 +1126,19 @@ void Menu::draw(UiDraw& ui, const Controls& controls) const
         drawGarage(ui, pad);
     } else if (screen_ == Screen::Maps) {
         ui.text("Choose a map", {69, 116}, 75, ink, italic);
-        button(ui, option(0), courseName(Course::TestGrid), focus_ == 0, time_, Icon::Map, "Open practice surface");
-        button(ui, option(1), courseName(Course::DustlineOval), focus_ == 1, time_, Icon::Oval, "Wide desert circuit");
-        button(ui, option(2), courseName(Course::DerelictCamp), focus_ == 2, time_, Icon::Map, "Endless mountain road");
+        constexpr std::array descriptions{"Open practice surface", "Wide desert circuit", "Endless mountain road", "Four-lane highway"};
+        for (int i = 0; i < count(); ++i) {
+            const Course choice = courses[i];
+            button(ui, option(i), courseName(choice), focus_ == i, time_,
+                   choice == Course::DustlineOval ? Icon::Oval : Icon::Map, descriptions[i]);
+        }
         drawCourse(ui, course_, time_);
-        button(ui, goButton, course_ == Course::DerelictCamp ? "Start drive" : "Start race",
+        const bool freeDrive = course_ == Course::DerelictCamp || course_ == Course::Autobahn;
+        button(ui, goButton, freeDrive ? "Start drive" : "Start race",
                true, time_, Icon::Play, pad ? "Press A" : "Press Enter", press, true);
-        panel(ui, {72, 455, 456, 81});
-        icon(ui, Icon::Car, {104, 496}, uiAccentBlue);
-        ui.text(spec.name, {133, 477}, 39, white, italic);
+        panel(ui, {72, 540, 456, 81});
+        icon(ui, Icon::Car, {104, 581}, uiAccentBlue);
+        ui.text(spec.name, {133, 562}, 39, white, italic);
     } else if (screen_ == Screen::Settings) {
         drawSettings(ui, controls);
     }

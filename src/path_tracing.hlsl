@@ -3,6 +3,7 @@
 static const float Pi = 3.14159265359;
 static const uint NoTexture = 0xffffffff;
 static const uint Foliage = 3;
+static const uint Autobahn = 3;
 
 struct Instance {
     float4 color;   // albedo, thin headlight lens flag
@@ -25,6 +26,8 @@ cbuffer View : register(b0) {
     float4 lamps[4];
     float4 streetlights[4];
     float4 oval;
+    float4 autobahn;
+    float4 autobahnOrigin;
     uint4 frame; // width, height, random seed, history mode
     uint4 mode;  // course, studio, current guide bank, samples per pixel
 };
@@ -195,8 +198,36 @@ float3 Environment(float3 ray) {
     return lerp(lerp(sky, float3(0.094, 0.108, 0.119), below), float3(0.91, 0.93, 0.95), cover);
 }
 
+float RoadPaint(float distanceToLine, float halfWidth, float aa) {
+    return smoothstep(-aa, aa, distanceToLine + halfWidth) - smoothstep(-aa, aa, distanceToLine - halfWidth);
+}
+
+float3 AutobahnAlbedo(float2 p, float aa) {
+    p += autobahnOrigin.xy;
+    float phase = p.x * autobahn.x;
+    float center = autobahn.y * (1 - cos(phase));
+    float slope = autobahn.y * autobahn.x * sin(phase);
+    float across = abs(p.y - center) * rsqrt(1 + slope * slope);
+    float median = autobahn.z;
+    float lane = autobahn.w;
+    float outerLine = median + 2 * lane;
+    float paved = 1 - smoothstep(-aa, aa, across - median - 2.60 * lane);
+    float shoulder = smoothstep(-aa, aa, across - outerLine);
+    float divider = 1 - smoothstep(-aa, aa, across - median);
+    float3 pavement = float3(0.084, 0.091, 0.101) * (1 - 0.22 * shoulder - 0.16 * divider);
+    float edgeLines = RoadPaint(min(abs(across - median), abs(across - outerLine)), 0.105, aa);
+    float dashPosition = abs(frac(p.x / 16 + 0.5) - 0.5) * 16;
+    float dash = 1 - smoothstep(2.85, 3.15, dashPosition);
+    float laneLine = dash * RoadPaint(abs(across - median - lane), 0.085, aa);
+    float field = 1 + 0.16 * sin(15 * phase + p.y * 0.021) * cos(7 * phase - p.y * 0.041);
+    float3 verge = float3(0.093, 0.155, 0.068) * field;
+    return lerp(verge, lerp(pavement, float3(0.63, 0.64, 0.62), max(edgeLines, laneLine)), paved);
+}
+
 float3 Albedo(Instance item, float3 position, float2 uv, float distance) {
     float3 color = item.color.rgb * TextureColor(item, uv).rgb;
+    float aa = max(0.025, distance * 0.0014);
+    if (mode.x == Autobahn && (item.geometry.w == 1 || item.geometry.w == 2)) return AutobahnAlbedo(position.xz, aa);
     if (item.geometry.w == 2) {
         float2 p = position.xz * 0.006135923;
         float grain = sin(p.x * 181 + p.y * 139) * cos(p.x * 157 - p.y * 127);
@@ -204,7 +235,6 @@ float3 Albedo(Instance item, float3 position, float2 uv, float distance) {
         return color * (1 + 0.055 * grain + 0.095 * patches);
     }
     if (item.geometry.w != 1) return color;
-    float aa = max(0.025, distance * 0.0014);
     if (mode.x == 1) {
         float2 p = position.xz - float2(0, oval.y);
         float2 turn = float2(max(abs(p.x) - oval.x, 0), p.y);
@@ -287,7 +317,7 @@ float3 LitSurface(Bsdf material, float3 position, float3 normal, float3 geometri
 
 float3 Direct(Bsdf material, float3 position, float3 normal, float3 geometric, float3 view, inout uint seed) {
     float3 light = 0;
-    if (!mode.y && (!sunNight.w || mode.x == 2)) {
+    if (!mode.y && (!sunNight.w || mode.x == 2 || mode.x == Autobahn)) {
         float3 direction = Around(sunNight.xyz, lerp(0.9998, 1, Random(seed)), 2 * Pi * Random(seed));
         float3 response = LitSurface(material, position, normal, geometric, view, direction, eyeDistance.w);
         light += response * (sunNight.w ? float3(0.50, 0.68, 1.05) : float3(3.7, 3.25, 2.65));
@@ -458,7 +488,9 @@ void Trace(uint3 dispatch : SV_DispatchThreadID) {
         color += TraceSample(origin, direction, hit, pixelSeed ^ Hash(frame.z * 4 + i));
     }
     color /= mode.w;
-    if (!mode.y && mode.x != 2) color = lerp(Environment(direction), color, exp(-hit.t * 0.014));
+    if (!mode.y && mode.x != 2) {
+        color = lerp(Environment(direction), color, exp(-hit.t * (mode.x == Autobahn ? 0.0033 : 0.014)));
+    }
     samples[pixel] = float4(color, item.mask.w);
 }
 

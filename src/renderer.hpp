@@ -136,6 +136,7 @@ private:
     GLint campGround_ = -1;
     GLint course_ = -1;
     GLint ovalDimensions_ = -1;
+    GLint autobahnOrigin_ = -1;
     GLint menuLight_ = -1;
     GLint night_ = -1;
     GLint sunDirection_ = -1;

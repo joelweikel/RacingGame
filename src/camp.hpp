@@ -29,6 +29,7 @@ struct CampChunk {
     glm::dvec2 origin;
     std::array<MeshPart, 4> surfaces; // Terrain, asphalt, gravel, paint.
     std::vector<CampPlacement> props;
+    std::vector<MeshPart> structures;
 };
 
 struct CampGrassPlant {
@@ -47,13 +48,13 @@ struct CampGrassTrack {
 
 class CampWorld {
 public:
-    explicit CampWorld(std::uint32_t seed = 4617u) : seed_(seed) {}
+    explicit CampWorld(std::uint32_t seed = 4617u, Course course = Course::DerelictCamp) : seed_(seed), course_(course) {}
 
     GroundContact surface(const glm::vec3& position) const;
     glm::vec3 spawn() const;
     float spawnHeading() const;
     glm::vec3 rebase(glm::vec3& position);
-    void collide(glm::vec3& position, glm::vec3& velocity) const;
+    void collide(glm::vec3& position, glm::vec3& velocity, float dt = 0.0f) const;
     CampTile tileAt(const glm::vec3& position) const;
     glm::vec3 localOrigin(glm::dvec2 origin) const;
     CampChunk buildChunk(CampTile tile, int stride = 1) const;
@@ -61,6 +62,7 @@ public:
     void trampleGrass(const CarAsset& asset, const CarState& car, float dt);
     CampGrassTrack grassTrack(glm::dvec2 position) const;
     std::uint32_t seed() const { return seed_; }
+    Course course() const { return course_; }
     glm::dvec2 origin() const { return origin_; }
 
 private:
@@ -81,6 +83,8 @@ private:
     double noise(double x, double z, std::uint32_t salt) const;
     glm::dvec2 chunkOrigin(CampTile tile) const;
     std::vector<CampPlacement> buildProps(CampTile tile, glm::dvec2 origin, int stride = 1) const;
+    void buildAutobahnBarriers(CampChunk& chunk) const;
+    bool autobahn() const { return course_ == Course::Autobahn; }
 
     struct Obstacle {
         glm::dvec2 center;
@@ -89,6 +93,7 @@ private:
     };
 
     std::uint32_t seed_;
+    Course course_;
     glm::dvec2 origin_{0.0};
     mutable CampTile collisionTile_{};
     mutable std::vector<Obstacle> obstacles_;

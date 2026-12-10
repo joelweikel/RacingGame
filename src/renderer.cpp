@@ -143,6 +143,8 @@ uniform bool uGroundPass;
 uniform bool uMenuLight;
 uniform int uCourse;
 uniform vec3 uOvalDimensions;
+uniform vec4 uAutobahnShape;
+uniform vec2 uAutobahnOrigin;
 uniform sampler2D uBaseColor;
 uniform bool uTextured;
 uniform vec2 uAlphaMask;
@@ -156,8 +158,40 @@ uniform float uReflectionLogRange;
 
 out vec4 pixelColor;
 
+const int Autobahn = 3;
+
+float autobahnOffset(vec2 p) {
+    float phase = p.x * uAutobahnShape.x;
+    float center = uAutobahnShape.y * (1.0 - cos(phase));
+    float slope = uAutobahnShape.y * uAutobahnShape.x * sin(phase);
+    return abs(p.y - center) * inversesqrt(1.0 + slope * slope);
+}
+
+float roadPaint(float distanceToLine, float halfWidth, float aa) {
+    return smoothstep(-aa, aa, distanceToLine + halfWidth) - smoothstep(-aa, aa, distanceToLine - halfWidth);
+}
+
+vec3 autobahnAlbedo(vec2 p, float across, float aa) {
+    float median = uAutobahnShape.z;
+    float lane = uAutobahnShape.w;
+    float outerLine = median + 2.0 * lane;
+    float paved = 1.0 - smoothstep(-aa, aa, across - median - 2.60 * lane);
+    float phase = p.x * uAutobahnShape.x;
+    float field = 1.0 + 0.16 * sin(15.0 * phase + p.y * 0.021) * cos(7.0 * phase - p.y * 0.041);
+    vec3 verge = vec3(0.093, 0.155, 0.068) * field;
+    vec3 pavement = vec3(0.084, 0.091, 0.101);
+    float shoulder = smoothstep(-aa, aa, across - outerLine);
+    float divider = 1.0 - smoothstep(-aa, aa, across - median);
+    pavement *= 1.0 - 0.22 * shoulder - 0.16 * divider;
+    float edgeLines = roadPaint(min(abs(across - median), abs(across - outerLine)), 0.105, aa);
+    float dashPosition = abs(fract(p.x / 16.0 + 0.5) - 0.5) * 16.0;
+    float dash = 1.0 - smoothstep(2.85, 3.15, dashPosition);
+    float laneLine = dash * roadPaint(abs(across - median - lane), 0.085, aa);
+    return mix(verge, mix(pavement, vec3(0.63, 0.64, 0.62), max(edgeLines, laneLine)), paved);
+}
+
 float sunlight(vec3 normal) {
-    if (uNight && uCourse != 2) {
+    if (uNight && uCourse != 2 && uCourse != Autobahn) {
         return 0.0;
     }
     if (uMenuLight) return 1.0;
@@ -200,6 +234,10 @@ vec3 paintEnvironment(vec3 reflection) {
         float edge = abs(length(turn) - uOvalDimensions.y);
         ground = mix(vec3(0.10, 0.12, 0.14), ground,
                      smoothstep(uOvalDimensions.z - 0.28, uOvalDimensions.z + 0.28, edge));
+    } else if (uCourse == Autobahn) {
+        float t = max(0.0, worldPosition.y - uGroundHeight) / max(0.02, -reflection.y);
+        vec2 p = worldPosition.xz + reflection.xz * t + uAutobahnOrigin;
+        ground = autobahnAlbedo(p, autobahnOffset(p), 0.12);
     }
     return mix(skyRadiance(reflection), ground * (uNight ? 0.16 : 1.0), groundMix);
 }
@@ -234,7 +272,7 @@ void main() {
     vec3 toEye = uEye - worldPosition;
     float distanceToEye = length(toEye);
     vec3 view = toEye / max(distanceToEye, 0.0001);
-    float fog = uCourse == 2 ? 0.0 : 1.0 - exp(-distanceToEye * 0.014);
+    float fog = uCourse == 2 ? 0.0 : 1.0 - exp(-distanceToEye * (uCourse == Autobahn ? 0.0033 : 0.014));
     if (uGroundPass) {
         vec2 grid = worldPosition.xz / 2.5;
         vec2 width = max(fwidth(grid), vec2(0.0001));
@@ -258,6 +296,10 @@ void main() {
             float start = (1.0 - smoothstep(0.30, 0.30 + aa, abs(oval.x - 12.0))) * paved;
             float checker = mod(floor(oval.x * 5.0) + floor(oval.y * 3.0), 2.0);
             asphalt = mix(asphalt, mix(vec3(0.22), vec3(0.78), checker), start);
+        } else if (uCourse == Autobahn) {
+            vec2 p = worldPosition.xz + uAutobahnOrigin;
+            float across = autobahnOffset(p);
+            asphalt = autobahnAlbedo(p, across, max(0.016, fwidth(across) * 0.5));
         }
         vec3 groundNormal = vec3(0, 1, 0);
         vec3 illumination = uNight ? vec3(0.16, 0.22, 0.30) : vec3(mix(0.44, 1.0, sunlight(groundNormal)));
@@ -301,16 +343,24 @@ void main() {
     vec4 base = uTextured ? texture(uBaseColor, textureUV) : vec4(1.0);
     if (uAlphaMask.x >= 0.0 && base.a * uAlphaMask.y < uAlphaMask.x) discard;
     vec3 albedo = uColor * base.rgb;
-    if (uCampGround) {
+    if (uCampGround && uCourse == Autobahn) {
+        vec2 p = worldPosition.xz + uAutobahnOrigin;
+        float across = autobahnOffset(p);
+        albedo = autobahnAlbedo(p, across, max(0.016, fwidth(across) * 0.5));
+        float phase = p.x * uAutobahnShape.x;
+        float grain = sin(1630.0 * phase + p.y * 3.4) * sin(1240.0 * phase - p.y * 4.2);
+        albedo *= 1.0 + 0.04 * grain;
+    } else if (uCampGround) {
         vec2 p = worldPosition.xz * 0.006135923;
         float grain = sin(p.x * 181.0 + p.y * 139.0) * cos(p.x * 157.0 - p.y * 127.0);
         float patches = sin(p.x * 17.0 - p.y * 21.0) * sin(p.x * 11.0 + p.y * 15.0);
         albedo *= 1.0 + 0.055 * grain + 0.095 * patches;
     }
-    float ambient = uNight ? (uCourse == 2 ? 0.23 : 0.06) : 0.22 + 0.31 * (normal.y * 0.5 + 0.5);
+    float ambient = uNight ? (uCourse == 2 ? 0.23 : uCourse == Autobahn ? 0.16 : 0.06) :
+        0.22 + 0.31 * (normal.y * 0.5 + 0.5);
     float daylight = ambient + (uNight ? 0.38 : 0.62) * direct * max(dot(normal, uSunDirection), 0.0);
     vec3 diffuse = albedo * daylight * (1.0 - metallic * 0.86);
-    if (uNight && uCourse == 2) diffuse *= vec3(0.71, 0.84, 1.04);
+    if (uNight && (uCourse == 2 || uCourse == Autobahn)) diffuse *= vec3(0.71, 0.84, 1.04);
     vec3 specular = mix(mix(vec3(0.045), albedo, metallic), vec3(1.0), fresnel * 0.72);
     vec3 shaded = diffuse + environment * specular;
     // Backlighting passes through the thin leaf without losing the leaf's shadow silhouette.
@@ -676,8 +726,8 @@ class Renderer::CampRender {
     }
 
 public:
-    explicit CampRender(const SceneryQuality& quality)
-        : quality_(quality), grass_(quality_)
+    CampRender(const SceneryQuality& quality, Course course)
+        : quality_(quality), course_(course), grass_(quality_)
     {
         if (quality_.distantShadowExtent > 0.0f) {
             distantShadow_ = std::make_unique<SunShadow>(quality_.shadowResolution);
@@ -756,10 +806,11 @@ public:
                     high = glm::max(high, vertex.position);
                 }
             }
-            Chunk chunk{data.origin, request.stride, (low + high) * 0.5f, (high - low) * 0.5f, {}, std::move(data.props)};
+            Chunk chunk{data.origin, request.stride, (low + high) * 0.5f, (high - low) * 0.5f, {}, {}, std::move(data.props)};
             for (const auto& surface : data.surfaces) {
                 if (!surface.indices.empty()) chunk.surfaces.emplace_back(surface);
             }
+            for (const auto& structure : data.structures) chunk.structures.emplace_back(structure);
             chunks_.insert_or_assign(request.key, std::move(chunk));
         }
 
@@ -834,6 +885,7 @@ public:
     }
 
     const SceneryQuality& quality() const { return quality_; }
+    Course course() const { return course_; }
     const GrassRenderer& grass() const { return grass_; }
     const CampLights& streetlights() const { return streetlights_; }
     SunShadow* distantShadow() const { return distantShadow_.get(); }
@@ -847,6 +899,7 @@ public:
             const auto& chunk = entry.second;
             const auto transform = glm::translate(identity, world.localOrigin(chunk.origin));
             for (const auto& surface : chunk.surfaces) draw(surface, transform, 2u);
+            for (const auto& structure : chunk.structures) draw(structure, transform, 0u);
         }
         for (std::size_t batch = 0; batch < batchCount; ++batch) {
             for (const auto& instance : instances_[batch]) {
@@ -869,11 +922,13 @@ public:
             const Chunk& chunk = entry.second;
             const auto origin = world.localOrigin(chunk.origin);
             const auto center = glm::vec4(origin + chunk.boundsCenter, 1.0f);
+            const auto half = chunk.boundsHalf + glm::vec3(0.0f, 1.0f, 0.0f);
             if (std::any_of(planes.begin(), planes.end(), [&](const auto& plane) {
-                return glm::dot(plane, center) + glm::dot(glm::abs(glm::vec3(plane)), chunk.boundsHalf) < 0.0f;
+                return glm::dot(plane, center) + glm::dot(glm::abs(glm::vec3(plane)), half) < 0.0f;
             })) continue;
             const glm::mat4 model = glm::translate(glm::mat4(1.0f), origin);
-            for (const auto& surface : chunk.surfaces) draw(surface, model);
+            for (const auto& surface : chunk.surfaces) draw(surface, model, true);
+            for (const auto& structure : chunk.structures) draw(structure, model, false);
         }
     }
 
@@ -902,9 +957,11 @@ private:
         glm::vec3 boundsCenter;
         glm::vec3 boundsHalf;
         std::vector<MeshBuffer> surfaces;
+        std::vector<MeshBuffer> structures;
         std::vector<CampPlacement> props;
     };
     const SceneryQuality quality_;
+    const Course course_;
     GrassRenderer grass_;
     std::unique_ptr<SunShadow> distantShadow_;
     std::uint32_t seed_ = 0;
@@ -984,6 +1041,8 @@ Renderer::Renderer(const CarAsset& asset)
     groundPass_ = glGetUniformLocation(program_, "uGroundPass");
     course_ = glGetUniformLocation(program_, "uCourse");
     ovalDimensions_ = glGetUniformLocation(program_, "uOvalDimensions");
+    glUniform4fv(glGetUniformLocation(program_, "uAutobahnShape"), 1, glm::value_ptr(autobahnShape));
+    autobahnOrigin_ = glGetUniformLocation(program_, "uAutobahnOrigin");
     menuLight_ = glGetUniformLocation(program_, "uMenuLight");
     night_ = glGetUniformLocation(program_, "uNight");
     sunDirection_ = glGetUniformLocation(program_, "uSunDirection");
@@ -1043,6 +1102,8 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
 {
     const glm::mat4 identity(1.0f);
     const CampWorld* camp = scene.menu ? nullptr : scene.camp;
+    const bool autobahn = !scene.menu && scene.course == Course::Autobahn;
+    const auto groundModel = autobahn ? glm::translate(identity, {car.position.x, 0.0f, car.position.z}) : identity;
     const glm::vec3 lightDirection = camp ? (night ? moonDirection : campSunDirection) : sunDirection;
     const glm::vec3 direction = forward(car.heading);
     // The jet points almost directly at the standard chase camera.
@@ -1066,11 +1127,11 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
     const float fov = 56.0f + 13.0f * camera.speedEffect;
     constexpr float menuAspect = 1280.0f / 720.0f;
     if (camp) {
-        if (!camp_) camp_ = std::make_unique<CampRender>(quality_);
-    } else if (scene.course != Course::DerelictCamp) {
+        if (!camp_ || camp_->course() != camp->course()) camp_ = std::make_unique<CampRender>(quality_, camp->course());
+    } else if (scene.course != Course::DerelictCamp && scene.course != Course::Autobahn) {
         camp_.reset();
     }
-    const float viewDistance = camp ? camp_->quality().viewDistance : 530.0f;
+    const float viewDistance = camp ? camp_->quality().viewDistance : autobahn ? 1000.0f : 530.0f;
     const float nearPlane = viewDistance > 530.0f ? 0.14f : 0.05f;
     glm::mat4 projection = glm::perspective(glm::radians(fov), scene.menu ? menuAspect : aspect, nearPlane, viewDistance);
     if (scene.menu) {
@@ -1161,9 +1222,10 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
                 for (const auto& part : caliper_) add(part, caliperModels[i], 0, i + 1);
             }
             if (camp) camp_->traceGeometry(*camp, add);
-            else if (!scene.menu) add(ground_, identity, 1);
+            else if (!scene.menu) add(ground_, groundModel, 1);
             const auto sceneTag = static_cast<unsigned>(scene.course) + 4u * static_cast<unsigned>(asset.model);
-            const PathView pathView{viewProjection, eye, lightDirection, lamps, streetlights, camp ? camp->origin() : glm::dvec2(0.0),
+            const PathView pathView{viewProjection, eye, lightDirection, lamps, streetlights,
+                camp ? camp->origin() : glm::dvec2(0.0),
                 {ovalStraightHalfLength, ovalTurnRadius, ovalRoadHalfWidth}, viewDistance, sceneTag, night, scene.menu,
                 graphics_.pathSamples(), car.setup};
             const float renderScale = graphics_.resolutionScale();
@@ -1188,7 +1250,9 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
             };
             drawOpaque(drawDepth);
             if (camp) {
-                camp_->drawSurfaces(*camp, matrix, drawDepth);
+                camp_->drawSurfaces(*camp, matrix, [&](const MeshBuffer& mesh, const glm::mat4& model, bool) {
+                    drawDepth(mesh, model);
+                });
                 map.setModel(identity);
                 map.setInstanced(true);
                 camp_->drawShadowProps(distant, [&](const MeshBuffer& prop, GLuint buffer, GLsizei count) {
@@ -1243,6 +1307,8 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
     const Course shaderCourse = scene.menu ? Course::TestGrid : scene.course;
     glUniform1i(course_, static_cast<int>(shaderCourse));
     glUniform3f(ovalDimensions_, ovalStraightHalfLength, ovalTurnRadius, ovalRoadHalfWidth);
+    const glm::dvec2 origin = autobahn && camp ? camp->origin() : glm::dvec2(0.0);
+    glUniform2f(autobahnOrigin_, static_cast<float>(std::remainder(origin.x, autobahnRepeat)), static_cast<float>(origin.y));
     glUniform1f(groundHeight_, asset.groundHeight);
     glUniform3fv(sunDirection_, 1, glm::value_ptr(lightDirection));
     glUniform3fv(eye_, 1, glm::value_ptr(eye));
@@ -1260,8 +1326,8 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
     };
     if (camp) {
         glUniform1i(groundPass_, GL_FALSE);
-        glUniform1i(campGround_, GL_TRUE);
-        camp_->drawSurfaces(*camp, viewProjection, [&](const MeshBuffer& part, const glm::mat4& model) {
+        camp_->drawSurfaces(*camp, viewProjection, [&](const MeshBuffer& part, const glm::mat4& model, bool ground) {
+            glUniform1i(campGround_, ground);
             draw(part, model, night, false);
         });
         if (!traced) effects.renderMarks(viewProjection);
@@ -1273,7 +1339,7 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
         if (!traced) drawGrass();
     } else if (!scene.menu) {
         glUniform1i(groundPass_, GL_TRUE);
-        draw(ground_, identity, night, false);
+        draw(ground_, groundModel, night, false);
         if (!traced) effects.renderMarks(viewProjection);
         glUseProgram(program_);
     } else if (scene.titleDrift) {
@@ -1338,7 +1404,7 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
         effects.renderSmoke(viewProjection, view, eye, night);
         jetScreen = effects.renderJet(asset, car, bodyModel, viewProjection, eye, night);
     }
-    if (camp) {
+    if (camp && !autobahn) {
         const auto& quality = camp_->quality();
         post_.renderCampFog(glm::inverse(viewProjection), eye, lighting, streetlights, lightDirection, camp->origin(), car.position.y,
                             scene.time, night, quality.fogScale, quality.fogSteps, viewDistance);
