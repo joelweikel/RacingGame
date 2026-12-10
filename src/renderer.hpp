@@ -40,7 +40,7 @@ struct SceneView {
 
 class Renderer {
 public:
-    explicit Renderer(const CarAsset& asset, const std::filesystem::path& assets);
+    explicit Renderer(const CarAsset& asset);
     ~Renderer();
 
     Renderer(const Renderer&) = delete;
@@ -100,7 +100,6 @@ private:
     std::vector<MeshBuffer> wheel_;
     std::vector<MeshBuffer> caliper_;
     MeshBuffer ground_;
-    std::filesystem::path assets_;
     std::unique_ptr<CampRender> camp_;
     GraphicsSettings graphics_;
 #ifdef RACING_DXR
@@ -128,6 +127,7 @@ private:
     GLint surface_ = -1;
     GLint clearcoatRoughness_ = -1;
     GLint thinLens_ = -1;
+    GLint foliageTransmission_ = -1;
     GLint emissive_ = -1;
     GLint lensTint_ = -1;
     GLint eye_ = -1;

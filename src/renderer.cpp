@@ -6,6 +6,7 @@
 
 #include "renderer.hpp"
 #include "camp.hpp"
+#include "camp_trees.hpp"
 #include "grass_renderer.hpp"
 #include "shader.hpp"
 #include "shadow_sampling.hpp"
@@ -17,7 +18,6 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
-#include <iostream>
 #include <limits>
 #include <map>
 #include <stdexcept>
@@ -36,6 +36,12 @@ const glm::vec3 sunDirection = glm::normalize(glm::vec3(0.981f, 0.125f, 0.15f));
 const glm::vec3 moonDirection = glm::normalize(glm::vec3(0.91f, 0.30f, 0.22f));
 const glm::vec3 campSunDirection = glm::normalize(glm::vec3(0.83f, 0.40f, 0.27f));
 
+struct PropInstance {
+    glm::vec3 center;
+    glm::vec3 size;
+    glm::vec2 rotation{1.0f, 0.0f}; // Cosine and sine of the angle around +Y.
+};
+
 glm::vec3 surfaceEmission(const Surface& surface, bool night, bool braking)
 {
     const bool headlamp = surface.lightControl == LightControl::Headlamp;
@@ -51,6 +57,7 @@ layout (location = 1) in vec3 normal;
 layout (location = 2) in vec3 instanceCenter;
 layout (location = 3) in vec3 instanceSize;
 layout (location = 4) in vec2 uv;
+layout (location = 5) in vec2 instanceRotation;
 
 uniform mat4 uModel;
 uniform mat4 uViewProjection;
@@ -60,11 +67,16 @@ out vec3 worldPosition;
 out vec3 worldNormal;
 out vec2 textureUV;
 
+vec3 rotateInstance(vec3 value) {
+    value.xz = mat2(instanceRotation.x, -instanceRotation.y, instanceRotation.y, instanceRotation.x) * value.xz;
+    return value;
+}
+
 void main() {
-    vec3 local = uInstanced ? position * instanceSize + instanceCenter : position;
+    vec3 local = uInstanced ? rotateInstance(position * instanceSize) + instanceCenter : position;
     vec4 world = uModel * vec4(local, 1.0);
     worldPosition = world.xyz;
-    worldNormal = uInstanced ? normal / instanceSize : transpose(inverse(mat3(uModel))) * normal;
+    worldNormal = uInstanced ? rotateInstance(normal / instanceSize) : transpose(inverse(mat3(uModel))) * normal;
     textureUV = uv;
     gl_Position = uViewProjection * world;
 }
@@ -123,6 +135,7 @@ uniform vec3 uEye;
 uniform vec4 uSurface;
 uniform float uClearcoatRoughness;
 uniform bool uThinLens;
+uniform float uFoliageTransmission;
 uniform vec3 uEmissive;
 uniform float uLensTint;
 uniform bool uGroundPass;
@@ -299,12 +312,15 @@ void main() {
     if (uNight && uCourse == 2) diffuse *= vec3(0.71, 0.84, 1.04);
     vec3 specular = mix(mix(vec3(0.045), albedo, metallic), vec3(1.0), fresnel * 0.72);
     vec3 shaded = diffuse + environment * specular;
+    // Backlighting passes through the thin leaf without losing the leaf's shadow silhouette.
+    float backlight = max(0.0, -dot(normal, uSunDirection)) * direct;
+    shaded += albedo * uFoliageTransmission * backlight * (uNight ? 0.35 : 1.0);
     if (clearcoat > 0.0) {
         float coatGloss = 4.0 / max(uClearcoatRoughness * uClearcoatRoughness, 0.0055);
         float coatFresnel = 0.057 + 0.943 * fresnel;
         vec3 coat = mix(paintEnvironment(reflection), averageSky, uClearcoatRoughness * 0.35);
         if (!uMenuLight) {
-            if (uSceneReflections) {
+            if (uSceneReflections && uFoliageTransmission == 0.0) {
                 vec4 local = sceneReflection(normal, reflection);
                 coat = mix(coat, local.rgb, local.a * 0.86);
             }
@@ -447,8 +463,8 @@ MeshPart makeGround(float height)
 
 MeshPart makeCampProp(CampProp kind)
 {
-    constexpr std::array<glm::vec3, 5> colors{{
-        {0.12f, 0.43f, 0.19f}, {0.24f, 0.145f, 0.092f}, {0.34f, 0.27f, 0.20f},
+    constexpr std::array<glm::vec3, 4> colors{{
+        {0.24f, 0.145f, 0.092f}, {0.34f, 0.27f, 0.20f},
         {0.35f, 0.245f, 0.145f}, {0.39f, 0.47f, 0.39f},
     }};
     constexpr std::array<glm::vec3, 8> cube{{
@@ -587,47 +603,46 @@ void Renderer::MeshBuffer::drawInstances(GLuint buffer, GLsizei count) const
 {
     glBindVertexArray(vertexArray_);
     glBindBuffer(GL_ARRAY_BUFFER, buffer);
-    for (GLuint i = 0; i < 2; ++i) {
-        glEnableVertexAttribArray(i + 2);
-        glVertexAttribPointer(i + 2, 3, GL_FLOAT, GL_FALSE, 2 * sizeof(glm::vec3),
-                              reinterpret_cast<const void*>(i * sizeof(glm::vec3)));
-        glVertexAttribDivisor(i + 2, 1);
-    }
+    const auto attribute = [](GLuint location, GLint size, std::size_t offset) {
+        glEnableVertexAttribArray(location);
+        glVertexAttribPointer(location, size, GL_FLOAT, GL_FALSE, sizeof(PropInstance),
+                              reinterpret_cast<const void*>(offset));
+        glVertexAttribDivisor(location, 1);
+    };
+    attribute(2, 3, offsetof(PropInstance, center));
+    attribute(3, 3, offsetof(PropInstance, size));
+    attribute(5, 2, offsetof(PropInstance, rotation));
     glDrawElementsInstanced(GL_TRIANGLES, indexCount_, GL_UNSIGNED_INT, nullptr, count);
 }
 
 class Renderer::CampRender {
+    static constexpr auto propCount = static_cast<std::size_t>(CampProp::Tree);
+    static constexpr auto batchCount = propCount + campTreeVariantCount * campTreeLodCount;
+    using ShadowCounts = std::array<GLsizei, batchCount>;
+
+    static std::size_t treeBatch(std::size_t variant, std::size_t lod)
+    {
+        return propCount + variant * campTreeLodCount + lod;
+    }
+
 public:
-    CampRender(const std::filesystem::path& assets, const SceneryQuality& quality)
+    explicit CampRender(const SceneryQuality& quality)
         : quality_(quality), grass_(quality_)
     {
         if (quality_.distantShadowExtent > 0.0f) {
             distantShadow_ = std::make_unique<SunShadow>(quality_.shadowResolution);
         }
-        meshes_.reserve(propCount);
         for (std::size_t i = 0; i < propCount; ++i) {
-            meshes_.emplace_back(makeCampProp(static_cast<CampProp>(i)));
+            meshes_[i].emplace_back(makeCampProp(static_cast<CampProp>(i)));
         }
-        for (std::size_t lod = quality_.nearestTreeLod; lod < lodMeshes_.size(); ++lod) {
-            const auto path = assets / ("camp-tree-lod" + std::to_string(lod) + ".glb");
-            if (!std::filesystem::is_regular_file(path)) continue;
-            try {
-                const auto parts = loadScenery(path);
-                if (treeHeight_ == 0.0f) {
-                    float low = std::numeric_limits<float>::max(), high = -low;
-                    for (const auto& part : parts) {
-                        for (const auto& vertex : part.vertices) {
-                            low = std::min(low, vertex.position.y);
-                            high = std::max(high, vertex.position.y);
-                        }
-                    }
-                    if (high - low < 0.01f) throw std::runtime_error("Tree mesh needs a positive height");
-                    treeBase_ = low;
-                    treeHeight_ = high - low;
-                }
-                for (const auto& part : parts) lodMeshes_[lod].emplace_back(part);
-            } catch (const std::runtime_error& error) {
-                std::cerr << path.filename().string() << ": " << error.what() << '\n';
+        const auto trees = buildCampTrees(quality_.nearestTreeLod);
+        for (std::size_t variant = 0; variant < trees.size(); ++variant) {
+            for (std::size_t lod = quality_.nearestTreeLod; lod < trees[variant].size(); ++lod) {
+                const auto& tree = trees[variant][lod];
+                auto& batch = meshes_[treeBatch(variant, lod)];
+                batch.reserve(2);
+                batch.emplace_back(tree.bark);
+                batch.emplace_back(tree.foliage);
             }
         }
         glGenBuffers(static_cast<GLsizei>(buffers_.size()), buffers_.data());
@@ -700,33 +715,21 @@ public:
             const auto separation = glm::max(glm::abs(origin + chunk.boundsCenter - eye) - chunk.boundsHalf - 9.0f, 0.0f);
             if (glm::dot(separation, separation) > quality_.propDistance * quality_.propDistance) continue;
             for (const auto& prop : chunk.props) {
-                glm::vec3 centerPoint = origin + prop.center;
-                glm::vec3 size = prop.size;
+                const glm::vec3 centerPoint = origin + prop.center;
+                const glm::vec3 size = prop.size;
                 const float distanceToEye = std::max(glm::length(centerPoint - eye), 1.0f);
                 if (distanceToEye > quality_.propDistance) continue;
                 const float apparentHeight = size.y * screenScale / distanceToEye;
                 if (prop.kind == CampProp::Tree) {
                     if (apparentHeight < quality_.minTreePixels) continue;
                     const bool near = quality_.nearestTreeLod == 0 && apparentHeight > quality_.nearTreePixels;
-                    std::size_t lod = near ? 0 : apparentHeight > quality_.midTreePixels ? 1 : 2;
-                    while (lod < lodMeshes_.size() && lodMeshes_[lod].empty()) ++lod;
-                    if (lod < lodMeshes_.size()) {
-                        const float scale = size.y / treeHeight_;
-                        centerPoint.y -= size.y * 0.5f + treeBase_ * scale;
-                        instances_[propCount + lod].push_back({centerPoint, glm::vec3(scale)});
-                        continue;
-                    }
-                    const float trunk = size.y * 0.28f;
-                    if (apparentHeight > (quality_.nearestTreeLod == 0 ? 85.0f : 175.0f)) {
-                        instances_[static_cast<std::size_t>(CampProp::Timber)].push_back({
-                            centerPoint - up * (size.y - trunk) * 0.5f, {size.x * 0.12f, trunk, size.z * 0.12f}});
-                        centerPoint.y += trunk * 0.5f;
-                        size.y -= trunk;
-                    }
-                } else if (apparentHeight < 2.0f) {
+                    const std::size_t lod = near ? 0 : apparentHeight > quality_.midTreePixels ? 1 : 2;
+                    instances_[treeBatch(prop.treeVariant, lod)].push_back({
+                        centerPoint - up * (size.y * 0.5f), glm::vec3(size.y),
+                        {std::cos(prop.treeRotation), std::sin(prop.treeRotation)}});
                     continue;
                 }
-                instances_[static_cast<std::size_t>(prop.kind)].push_back({centerPoint, size});
+                if (apparentHeight >= 2.0f) instances_[static_cast<std::size_t>(prop.kind)].push_back({centerPoint, size});
             }
         }
         for (std::size_t i = 0; i < instances_.size(); ++i) {
@@ -735,23 +738,23 @@ public:
                 localShadowCounts_[i] = distantShadowCounts_[i] = 0;
                 continue;
             }
-            const auto within = [&](const Instance& instance, float extent) {
+            const auto within = [&](const PropInstance& instance, float extent) {
                 const glm::vec3 offset = instance.center - position;
                 const float radius = extent * 2.45f + glm::length(instance.size) * 0.5f;
                 return glm::dot(offset, offset) < radius * radius;
             };
-            const auto localEnd = std::partition(batch.begin(), batch.end(), [&](const Instance& instance) {
+            const auto localEnd = std::partition(batch.begin(), batch.end(), [&](const PropInstance& instance) {
                 return within(instance, quality_.shadowExtent);
             });
             localShadowCounts_[i] = static_cast<GLsizei>(localEnd - batch.begin());
             if (distantShadow_) {
-                const auto distantEnd = std::partition(localEnd, batch.end(), [&](const Instance& instance) {
+                const auto distantEnd = std::partition(localEnd, batch.end(), [&](const PropInstance& instance) {
                     return within(instance, quality_.distantShadowExtent);
                 });
                 distantShadowCounts_[i] = static_cast<GLsizei>(distantEnd - batch.begin());
             }
             glBindBuffer(GL_ARRAY_BUFFER, buffers_[i]);
-            glBufferData(GL_ARRAY_BUFFER, batch.size() * sizeof(Instance), batch.data(), GL_STREAM_DRAW);
+            glBufferData(GL_ARRAY_BUFFER, batch.size() * sizeof(PropInstance), batch.data(), GL_STREAM_DRAW);
         }
         grass_.update(world, position);
     }
@@ -770,15 +773,13 @@ public:
             const auto transform = glm::translate(identity, world.localOrigin(chunk.origin));
             for (const auto& surface : chunk.surfaces) draw(surface, transform, 2u);
         }
-        const auto drawInstances = [&](const MeshBuffer& mesh, std::size_t batch) {
+        for (std::size_t batch = 0; batch < batchCount; ++batch) {
             for (const auto& instance : instances_[batch]) {
-                const auto transform = glm::scale(glm::translate(identity, instance.center), instance.size);
-                draw(mesh, transform, 0u);
+                const float c = instance.rotation.x, s = instance.rotation.y;
+                const glm::mat4 transform{{c, 0, -s, 0}, {0, 1, 0, 0}, {s, 0, c, 0}, {instance.center, 1.0f}};
+                const auto scaled = glm::scale(transform, instance.size);
+                for (const auto& mesh : meshes_[batch]) draw(mesh, scaled, 0u);
             }
-        };
-        for (std::size_t i = 0; i < propCount; ++i) drawInstances(meshes_[i], i);
-        for (std::size_t lod = 0; lod < lodMeshes_.size(); ++lod) {
-            for (const auto& mesh : lodMeshes_[lod]) drawInstances(mesh, propCount + lod);
         }
     }
 #endif
@@ -802,20 +803,12 @@ public:
     }
 
     template<class Draw>
-    void drawProps(Draw draw, const std::array<GLsizei, static_cast<std::size_t>(CampProp::Count) + 3>* counts = nullptr) const
+    void drawProps(Draw draw, const ShadowCounts* counts = nullptr) const
     {
-        const auto countFor = [&](std::size_t i) {
-            return counts ? (*counts)[i] : static_cast<GLsizei>(instances_[i].size());
-        };
-        for (std::size_t i = 0; i < propCount; ++i) {
-            const auto count = countFor(i);
-            if (count > 0) draw(meshes_[i], buffers_[i], count);
-        }
-        for (std::size_t lod = 0; lod < lodMeshes_.size(); ++lod) {
-            const auto batch = propCount + lod;
-            const auto count = countFor(batch);
+        for (std::size_t batch = 0; batch < batchCount; ++batch) {
+            const auto count = counts ? (*counts)[batch] : static_cast<GLsizei>(instances_[batch].size());
             if (count == 0) continue;
-            for (const auto& mesh : lodMeshes_[lod]) {
+            for (const auto& mesh : meshes_[batch]) {
                 draw(mesh, buffers_[batch], count);
             }
         }
@@ -828,7 +821,6 @@ public:
     }
 
 private:
-    struct Instance { glm::vec3 center; glm::vec3 size; };
     struct Chunk {
         glm::dvec2 origin;
         int stride;
@@ -837,24 +829,20 @@ private:
         std::vector<MeshBuffer> surfaces;
         std::vector<CampPlacement> props;
     };
-    static constexpr auto propCount = static_cast<std::size_t>(CampProp::Count);
     const SceneryQuality quality_;
     GrassRenderer grass_;
     std::unique_ptr<SunShadow> distantShadow_;
     std::uint32_t seed_ = 0;
-    float treeBase_ = 0.0f;
-    float treeHeight_ = 0.0f;
     std::map<CampTile, Chunk> chunks_;
-    std::vector<MeshBuffer> meshes_;
-    std::array<std::vector<MeshBuffer>, 3> lodMeshes_;
-    std::array<std::vector<Instance>, propCount + 3> instances_;
-    std::array<GLsizei, propCount + 3> localShadowCounts_{};
-    std::array<GLsizei, propCount + 3> distantShadowCounts_{};
-    std::array<GLuint, propCount + 3> buffers_{};
+    std::array<std::vector<MeshBuffer>, batchCount> meshes_;
+    std::array<std::vector<PropInstance>, batchCount> instances_;
+    ShadowCounts localShadowCounts_{};
+    ShadowCounts distantShadowCounts_{};
+    std::array<GLuint, batchCount> buffers_{};
 };
 
-Renderer::Renderer(const CarAsset& asset, const std::filesystem::path& assets)
-    : ground_(makeGround(asset.groundHeight)), assets_(assets), quality_(sceneryQuality()),
+Renderer::Renderer(const CarAsset& asset)
+    : ground_(makeGround(asset.groundHeight)), quality_(sceneryQuality()),
       shadow_(std::make_unique<SunShadow>(quality_.shadowResolution))
 {
     body_.reserve(asset.body.size());
@@ -913,6 +901,7 @@ Renderer::Renderer(const CarAsset& asset, const std::filesystem::path& assets)
     lensTint_ = glGetUniformLocation(program_, "uLensTint");
     clearcoatRoughness_ = glGetUniformLocation(program_, "uClearcoatRoughness");
     thinLens_ = glGetUniformLocation(program_, "uThinLens");
+    foliageTransmission_ = glGetUniformLocation(program_, "uFoliageTransmission");
     eye_ = glGetUniformLocation(program_, "uEye");
     groundPass_ = glGetUniformLocation(program_, "uGroundPass");
     course_ = glGetUniformLocation(program_, "uCourse");
@@ -952,6 +941,7 @@ void Renderer::draw(const MeshBuffer& mesh, const glm::mat4& model, bool night, 
     glUniform1f(lensTint_, surface.lensTint);
     glUniform1f(clearcoatRoughness_, surface.clearcoatRoughness);
     glUniform1i(thinLens_, surface.thinLens);
+    glUniform1f(foliageTransmission_, surface.foliageTransmission);
     glUniform4f(surface_, surface.metallic, surface.roughness, surface.clearcoat, surface.opacity);
     if (instances != 0) mesh.drawInstances(instances, count);
     else mesh.draw();
@@ -998,7 +988,7 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
     const float fov = 56.0f + 13.0f * camera.speedEffect;
     constexpr float menuAspect = 1280.0f / 720.0f;
     if (camp) {
-        if (!camp_) camp_ = std::make_unique<CampRender>(assets_, quality_);
+        if (!camp_) camp_ = std::make_unique<CampRender>(quality_);
     } else if (scene.course != Course::DerelictCamp) {
         camp_.reset();
     }

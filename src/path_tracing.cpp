@@ -646,6 +646,7 @@ void PathTracer::State::trace(const PathView& view, const std::vector<PathInstan
             geometry.transformFrames[slot] = serial_;
         }
         const auto& surface = source->surface;
+        const bool foliage = surface.foliageTransmission > 0.0f;
         const auto textureIndex = texture(source->baseColor, frame);
         const auto tag = geometry.slot * 8 + item.movingSlot;
         D3D12_RAYTRACING_INSTANCE_DESC transform{};
@@ -660,8 +661,9 @@ void PathTracer::State::trace(const PathView& view, const std::vector<PathInstan
         gpuInstances_.push_back({
             glm::vec4(item.color, surface.thinLens ? 1.0f : 0.0f), glm::vec4(item.emission, surface.clearcoatRoughness),
             {surface.metallic, surface.roughness, surface.clearcoat, surface.opacity},
-            {source->alphaCutoff, source->alphaFactor, surface.lensTint, static_cast<float>(tag)},
-            {geometry.slot, geometry.indexOffset, textureIndex, item.kind},
+            {source->alphaCutoff, source->alphaFactor, foliage ? surface.foliageTransmission : surface.lensTint,
+             static_cast<float>(tag)},
+            {geometry.slot, geometry.indexOffset, textureIndex, foliage ? 3u : item.kind},
             row(previous, 0), row(previous, 1), row(previous, 2)
         });
     }

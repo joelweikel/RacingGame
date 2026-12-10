@@ -1,4 +1,5 @@
 #include "camp.hpp"
+#include "camp_trees.hpp"
 #include "driving.hpp"
 
 #include <algorithm>
@@ -468,11 +469,12 @@ std::vector<CampPlacement> CampWorld::buildProps(CampTile tile, glm::dvec2 origi
     std::vector<CampPlacement> props;
     const double firstX = origin.x;
     const double firstOffset = (static_cast<double>(tile[1]) - 0.5) * tileSize;
-    const auto place = [&](CampProp kind, double x, double offset, glm::vec3 size, float lift = 0.0f) {
+    const auto place = [&](CampProp kind, double x, double offset, glm::vec3 size, float lift = 0.0f) -> CampPlacement& {
         const double z = roadCenter(x) + offset;
         props.push_back({kind, {static_cast<float>(x - origin.x),
             static_cast<float>(meshHeight(x, z)) + size.y * 0.5f + lift,
             static_cast<float>(z - origin.y)}, size, lift < 0.1f});
+        return props.back();
     };
     constexpr int treeRows = 11;
     for (int i = 0; i < treeRows * treeRows; ++i) {
@@ -481,7 +483,9 @@ std::vector<CampPlacement> CampWorld::buildProps(CampTile tile, glm::dvec2 origi
         const double offset = firstOffset + tileSize / treeRows * (i % treeRows + 0.12 + 0.76 * random(tile[0], tile[1], 101u + 3u * i));
         if (std::abs(offset) < 8.7 || gravel(x, offset, campsiteAt(x)) > 0.12f) continue;
         const float size = 2.0f + 4.4f * random(tile[0], tile[1], 102u + 3u * i);
-        place(CampProp::Tree, x, offset, {size, size * 1.18f, size});
+        auto& tree = place(CampProp::Tree, x, offset, {size, size * 1.18f, size});
+        tree.treeVariant = static_cast<std::size_t>(random(tile[0], tile[1], 750u + 2u * i) * campTreeVariantCount);
+        tree.treeRotation = 6.28318531f * random(tile[0], tile[1], 751u + 2u * i);
     }
     const Campsite site = campsiteAt(firstX + tileSize * 0.5);
     if (tile[1] == 0 && site.x >= firstX && site.x < firstX + tileSize) {

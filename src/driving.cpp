@@ -509,20 +509,27 @@ void drive(CarState& car, const CarAsset& asset, const DriveInput& input, float 
           std::clamp((std::abs(input.steering) - 0.82f) / 0.18f, 0.0f, 1.0f) *
           std::clamp((10.0f - speed) / 4.0f, 0.0f, 1.0f)
         : 0.0f;
+    const float donutHandling = std::min(1.0f, 2.0f * donut);
+    const float speedMph = speed * metersPerSecondToMph;
+    // Add steering lock and cornering grip for tight turns, fading the gain during deliberate slides.
+    const float lowSpeedSteering = input.handbrake ? 0.0f
+        : (1.0f - glm::smoothstep(28.0f, 45.0f, speedMph)) * (1.0f - donutHandling);
+    const float lateralGripScale = 1.0f + 0.22f * lowSpeedSteering;
     // Bound cornering demand at speed and give the driver more steering toward the travel direction.
     const float airflowSquared = forwardSpeed * forwardSpeed;
     const float frontDownforce = ((maelstrom ? 2.6f : 0.0f) + (car.setup.splitter ? 0.42f : 0.0f)) * airflowSquared;
     const float rearDownforce = ((maelstrom ? 3.3f : 0.0f) + (car.setup.wing ? 0.69f : 0.0f)) * airflowSquared;
     const float frontJetLoad = (asset.hubs[2].x * jetForce.y - jetPitch) / wheelbase;
     const float aeroGrip = (frontDownforce + rearDownforce + 2.0f * frontJetLoad) / spec.mass;
-    const float turnLimit = std::atan2(wheelbase * (spec.frontLateralGrip * gravity + aeroGrip), speed * speed);
+    const float corneringAcceleration = spec.frontLateralGrip * lateralGripScale * gravity + aeroGrip;
+    const float turnLimit = std::atan2(wheelbase * corneringAcceleration, speed * speed);
     const float rearSideSpeed = glm::dot(car.velocity, side) - car.yawRate * asset.hubs[2].x;
     const float rearTravelAngle = std::atan2(-rearSideSpeed * std::copysign(1.0f, forwardSpeed),
                                             std::abs(forwardSpeed));
     const float countersteer = std::max(0.0f, rearTravelAngle * std::copysign(1.0f, input.steering) - 0.06f);
     // The front tires need extra steer angle to build force through tire slip.
     const float slipAllowance = 0.008f * airflowSquared / (airflowSquared + 25.0f);
-    const float normalLimit = std::min(0.54f, turnLimit + slipAllowance + countersteer);
+    const float normalLimit = std::min(0.54f + 0.12f * lowSpeedSteering, turnLimit + slipAllowance + countersteer);
     float steeringTarget = input.steering * normalLimit;
     if (donut > 0.0f) {
         // Ease off the front lock as the rear swings out to keep the circle steady.
@@ -531,12 +538,11 @@ void drive(CarState& car, const CarAsset& asset, const DriveInput& input, float 
         const float donutLock = std::max(-0.35f, 0.54f - 2.18f * std::max(0.0f, slideAngle - 0.15f));
         steeringTarget += (input.steering * donutLock - steeringTarget) * donut;
     }
-    car.steering = approach(car.steering, steeringTarget, 2.5f * dt);
+    car.steering = approach(car.steering, steeringTarget, (2.5f + 0.9f * lowSpeedSteering) * dt);
 
     const float launchSlip = hybridDrive ? 0.085f : 0.14f;
     const float tractionSlip = throttle > 0.0f && (assists || car.launchClutch > 0.0f)
         ? 0.085f + launchSlip * car.launchBoost : 0.0f;
-    const float donutHandling = std::min(1.0f, 2.0f * donut);
     // Correct yaw with an outside front brake during oversteer or an inside rear brake during understeer.
     float stabilityBrake = 0.0f;
     bool stabilizeRear = false;
@@ -598,7 +604,7 @@ void drive(CarState& car, const CarAsset& asset, const DriveInput& input, float 
         const float axleDriveFraction = rear ? rearDriveFraction : 1.0f - rearDriveFraction;
         const float axleTorque = hybridDrive ? hybridTorque[static_cast<int>(rear)] : driveTorque * axleDriveFraction;
         // Give the rear tires reserve so the front starts to push before the rear steps out.
-        const float lateralGrip = spec.frontLateralGrip + (rear ? 0.17f : 0.0f);
+        const float lateralGrip = (spec.frontLateralGrip + (rear ? 0.17f : 0.0f)) * lateralGripScale;
         const float wheelTorque = axleTorque * 0.5f * (1.0f - 0.50f * std::abs(stabilityBrake));
         const glm::vec3 force = tireForce(wheel, wheelDirection, contactVelocity, asset.wheelRadius,
                                         springForce + wheel.bumpLoad, nominalLoad, surfaceGrip, lateralGrip,

@@ -40,6 +40,7 @@ struct Surface {
     float clearcoatRoughness = 0.17f;
     float opacity = 1.0f;
     float lensTint = 0.28f;
+    float foliageTransmission = 0.0f;
     LightControl lightControl = LightControl::Always;
     bool paint = false;
     bool thinLens = false;
@@ -137,4 +138,3 @@ inline constexpr float intakeTorqueMultiplier = 1.03f;
 std::vector<CarModel> availableCars(const std::filesystem::path& assets);
 CarAsset loadCar(const std::filesystem::path& path, CarModel model = CarModel::SlimRider);
 CarAsset loadGameCar(const std::filesystem::path& assets, CarModel model);
-std::vector<MeshPart> loadScenery(const std::filesystem::path& path);

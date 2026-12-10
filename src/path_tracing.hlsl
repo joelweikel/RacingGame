@@ -2,12 +2,13 @@
 // Primary, diffuse, glossy and transmissive rays share the same scene and hit evaluation.
 static const float Pi = 3.14159265359;
 static const uint NoTexture = 0xffffffff;
+static const uint Foliage = 3;
 
 struct Instance {
     float4 color;   // albedo, thin headlight lens flag
     float4 emission; // emitted radiance, clearcoat roughness
     float4 surface; // metal, roughness, coat, opacity
-    float4 mask;    // alpha cutoff, alpha factor, lens tint, geometry tag
+    float4 mask;    // alpha cutoff, alpha factor, lens tint or leaf transmission, geometry tag
     uint4 geometry; // buffer, index byte offset, texture, surface kind
     float4 previousX;
     float4 previousY;
@@ -244,6 +245,7 @@ struct Bsdf {
     float coat;
     float coatAlpha;
     float specProbability;
+    float foliageTransmission;
     float coatProbability;
 };
 
@@ -269,17 +271,25 @@ float3 Evaluate(Bsdf material, float3 n, float3 v, float3 l, out float pdf) {
     return base * entry * exit + fc * dc * Smith(nv, coatA) * Smith(nl, coatA) / (4 * nv);
 }
 
+float3 LitSurface(Bsdf material, float3 position, float3 normal, float3 geometric, float3 view,
+                  float3 direction, float range) {
+    float hemisphere = dot(geometric, direction);
+    if (hemisphere <= 0 && material.foliageTransmission == 0) return 0;
+    float pdf;
+    float3 response = hemisphere > 0 ? Evaluate(material, normal, view, direction, pdf) :
+        material.diffuse * (material.foliageTransmission * saturate(-dot(normal, direction)) / Pi);
+    if (!any(response > 0)) return 0;
+    Hit ignored;
+    float3 offset = geometric * (hemisphere > 0 ? 0.004 : -0.004);
+    return Intersect(position + offset, direction, range, true, ignored) ? 0 : response;
+}
+
 float3 Direct(Bsdf material, float3 position, float3 normal, float3 geometric, float3 view, inout uint seed) {
     float3 light = 0;
     if (!mode.y && (!sunNight.w || mode.x == 2)) {
         float3 direction = Around(sunNight.xyz, lerp(0.9998, 1, Random(seed)), 2 * Pi * Random(seed));
-        float pdf;
-        float3 response = Evaluate(material, normal, view, direction, pdf);
-        Hit ignored;
-        if (pdf > 0 && dot(geometric, direction) > 0 &&
-            !Intersect(position + geometric * 0.004, direction, eyeDistance.w, true, ignored)) {
-            light += response * (sunNight.w ? float3(0.50, 0.68, 1.05) : float3(3.7, 3.25, 2.65));
-        }
+        float3 response = LitSurface(material, position, normal, geometric, view, direction, eyeDistance.w);
+        light += response * (sunNight.w ? float3(0.50, 0.68, 1.05) : float3(3.7, 3.25, 2.65));
     }
     if (lamps[0].w + lamps[1].w + lamps[2].w + lamps[3].w > 0) {
         uint index = min(3, uint(Random(seed) * 4));
@@ -295,11 +305,8 @@ float3 Direct(Bsdf material, float3 position, float3 normal, float3 geometric, f
         if (headlight) cone *= 1 - smoothstep(-0.014, 0.060, -direction.y - beam.y);
         float attenuation = headlight ? 18 * (1 - smoothstep(25, 48, range)) / (1 + range * range * 0.022)
                                       : 10 * (1 - smoothstep(4, 9, range)) / (1 + range * range * 0.46);
-        float pdf;
-        float3 response = Evaluate(material, normal, view, direction, pdf);
-        Hit ignored;
-        if (cone > 0 && pdf > 0 && dot(geometric, direction) > 0 &&
-            !Intersect(position + geometric * 0.004, direction, range - 0.08, true, ignored)) {
+        if (cone > 0) {
+            float3 response = LitSurface(material, position, normal, geometric, view, direction, range - 0.08);
             light += response * (headlight ? float3(1, 0.90, 0.73) : float3(1, 0.025, 0.012)) *
                      (4 * lamp.w * attenuation * cone);
         }
@@ -363,6 +370,8 @@ float3 TraceSample(float3 origin, float3 direction, Hit primary, uint seed) {
         material.coatAlpha = max(0.0055, item.emission.w * item.emission.w);
         material.coatProbability = material.coat * 0.32;
         material.specProbability = lerp(0.20, 1, item.surface.x) * (1 - material.coatProbability);
+        material.foliageTransmission = item.geometry.w == Foliage ? item.mask.z : 0;
+        material.diffuse *= 1 - 0.25 * material.foliageTransmission;
         color += throughput * Direct(material, position, normal, geometric, -direction, seed);
         if (bounce == 4) break;
 

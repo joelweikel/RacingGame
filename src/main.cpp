@@ -1,5 +1,6 @@
 #include "audio.hpp"
 #include "camp.hpp"
+#include "camp_trees.hpp"
 #include "hud.hpp"
 #include "menu.hpp"
 #ifdef RACING_DXR
@@ -103,9 +104,14 @@ struct CameraInput {
 
 void smokeTestRoadGrip(const CarAsset& asset)
 {
-    const float targetG = asset.model == CarModel::Gale ? 1.10f
-                        : asset.model == CarModel::SlimCruiser ? 0.99f : 1.05f;
-    for (const float speed : {16.7f, 25.0f, 33.3f}) {
+    const float roadGrip = asset.model == CarModel::Gale ? 1.10f
+                         : asset.model == CarModel::SlimCruiser ? 0.99f : 1.05f;
+    const std::pair<float, float> speedAndGripScale[] = {
+        {20.0f, 1.14f}, {27.5f, 1.17f}, {35.0f, 1.10f}, {45.0f, 1.0f}, {56.0f, 1.0f}, {74.5f, 1.0f},
+    };
+    for (const auto& [mph, gripScale] : speedAndGripScale) {
+        const float targetG = roadGrip * gripScale;
+        const float speed = mph / metersPerSecondToMph;
         CarState car;
         car.velocity.x = speed;
         for (auto& wheel : car.wheels) wheel.angularSpeed = speed / asset.wheelRadius;
@@ -117,10 +123,10 @@ void smokeTestRoadGrip(const CarAsset& asset)
             // Hold test speed by scaling along the car's travel direction after measuring lateral force.
             car.velocity *= speed / glm::length(car.velocity);
             if (step == 29 && !(lateralG >= 0.5f * targetG)) {
-                throw std::runtime_error("Road tires built cornering force too slowly at " + std::to_string(speed) + " m/s");
+                throw std::runtime_error("Road tires built cornering force too slowly at " + std::to_string(mph) + " mph");
             }
             if (step >= 360 && !(std::abs(lateralG - targetG) <= 0.05f)) {
-                throw std::runtime_error("Sustained cornering grip out of range at " + std::to_string(speed) + " m/s");
+                throw std::runtime_error("Sustained cornering grip out of range at " + std::to_string(mph) + " mph");
             }
         }
     }
@@ -943,9 +949,56 @@ void smokeTestMaelstrom(const CarAsset& asset, Renderer& renderer, TireEffects& 
     }
 }
 
+void smokeTestCampTrees(const CampWorld& camp)
+{
+    const auto full = camp.buildChunk({0, 1});
+    const auto coarse = camp.buildChunk({0, 1}, 4);
+    std::size_t trees = 0;
+    for (const auto& tree : coarse.props) {
+        if (tree.kind != CampProp::Tree) continue;
+        ++trees;
+        const auto sameTree = [&](const CampPlacement& other) {
+            return other.kind == CampProp::Tree && other.center.x == tree.center.x && other.center.z == tree.center.z &&
+                   other.size == tree.size && other.treeVariant == tree.treeVariant && other.treeRotation == tree.treeRotation;
+        };
+        if (tree.treeVariant >= campTreeVariantCount || std::none_of(full.props.begin(), full.props.end(), sameTree)) {
+            throw std::runtime_error("Camp tree identity changed across terrain detail levels");
+        }
+    }
+    if (trees == 0 || trees >= full.props.size()) throw std::runtime_error("Distant camp trees were not thinned");
+
+    const auto detailed = buildCampTrees(0);
+    const auto simple = buildCampTrees(1);
+    for (std::size_t variant = 0; variant < detailed.size(); ++variant) {
+        const auto& levels = detailed[variant];
+        if (!simple[variant][0].foliage.vertices.empty() ||
+            levels[0].foliage.indices.size() < 10 * levels[1].foliage.indices.size() ||
+            levels[1].foliage.indices.size() <= levels[2].foliage.indices.size() ||
+            levels[0].foliage.alphaCutoff >= 0.0f) {
+            throw std::runtime_error("Camp tree meshes did not simplify by detail level");
+        }
+        const auto crownTop = [](const MeshPart& foliage) {
+            float top = 0.0f;
+            for (const auto& vertex : foliage.vertices) top = std::max(top, vertex.position.y);
+            return top;
+        };
+        for (std::size_t lod = 1; lod < levels.size(); ++lod) {
+            const auto& a = levels[lod].foliage;
+            const auto& b = simple[variant][lod].foliage;
+            if (a.vertices.empty() || a.vertices.size() != b.vertices.size() || a.indices != b.indices ||
+                a.alphaCutoff <= 0.0f || std::abs(crownTop(a) - crownTop(levels[0].foliage)) > 0.075f ||
+                !std::equal(a.vertices.begin(), a.vertices.end(), b.vertices.begin(),
+                            [](const auto& x, const auto& y) { return x.position == y.position && x.uv == y.uv; })) {
+                throw std::runtime_error("Camp canopy shapes changed between desktop and web trees");
+            }
+        }
+    }
+}
+
 void smokeTestCamp(const CarAsset& asset, Renderer& renderer, TireEffects& effects, GLFWwindow* window)
 {
     CampWorld camp;
+    smokeTestCampTrees(camp);
     {
         CampWorld grass;
         const CampTile grassTile{0, 1};
@@ -1128,9 +1181,9 @@ void smokeTestCamp(const CarAsset& asset, Renderer& renderer, TireEffects& effec
 using Window = std::unique_ptr<GLFWwindow, decltype(&glfwDestroyWindow)>;
 
 #ifdef RACING_DXR
-void smokeTestPathTracing(const CarAsset& asset, const std::filesystem::path& assets)
+void smokeTestPathTracing(const CarAsset& asset)
 {
-    Renderer renderer(asset, assets);
+    Renderer renderer(asset);
     TireEffects effects;
     CampWorld camp;
     CarState car;
@@ -1243,7 +1296,7 @@ public:
     {
         const auto i = static_cast<std::size_t>(initialAsset.model);
         cars[i] = std::move(initialAsset);
-        renderers[i] = std::make_unique<Renderer>(cars[i], assets);
+        renderers[i] = std::make_unique<Renderer>(cars[i]);
     }
 
     bool frame()
@@ -1391,7 +1444,7 @@ private:
     {
         if (!renderers[i]) {
             cars[i] = loadGameCar(assets, model);
-            renderers[i] = std::make_unique<Renderer>(cars[i], assets);
+            renderers[i] = std::make_unique<Renderer>(cars[i]);
         }
         return cars[i];
     }
@@ -1446,7 +1499,7 @@ void run(const std::filesystem::path& assets, CarModel model, bool smoke, bool c
 
     if (pathTest) {
 #ifdef RACING_DXR
-        smokeTestPathTracing(asset, assets);
+        smokeTestPathTracing(asset);
         return;
 #else
         throw std::runtime_error("This build does not include DXR path tracing");
@@ -1454,7 +1507,7 @@ void run(const std::filesystem::path& assets, CarModel model, bool smoke, bool c
     }
 
     if (smoke) {
-        Renderer renderer(asset, assets);
+        Renderer renderer(asset);
         TireEffects effects;
         if (campTest) {
             smokeTestCamp(asset, renderer, effects, window.get());

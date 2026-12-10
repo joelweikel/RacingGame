@@ -42,7 +42,7 @@ Choose a graphics preset, scenery LOD, render scale, bloom, or track reflections
 
 ![Graphics settings with Path tracing set to 4 samples](screenshots/ui/settings.png)
 
-Export the three tree levels from Blender as `assets/camp-tree-lod0.glb`, `assets/camp-tree-lod1.glb`, and `assets/camp-tree-lod2.glb`. Use the same size and origin at the base of the trunk for all three, with **Y Up** and **Apply Modifiers**. Bake foliage to an embedded PNG base-color texture and use glTF alpha **Mask** for cutout branches. A missing level uses the next coarser mesh when available, or a cube tree. The browser build includes LODs 1 and 2. Rebuild to include new exports.
+Derelict Camp generates its trees from the world seed. Nearby trees on Windows with Medium or High scenery LOD have curved leaf meshes, bark, and forked branches. Distant trees and the browser use lightweight foliage cutouts built around the same branches and canopy. With **Path tracing** enabled, canopy gaps are visible in reflections and leaves cast individual shadows.
 
 ## Windows path tracing
 

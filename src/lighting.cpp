@@ -21,12 +21,18 @@ layout (location = 0) in vec3 position;
 layout (location = 2) in vec3 instanceCenter;
 layout (location = 3) in vec3 instanceSize;
 layout (location = 4) in vec2 uv;
+layout (location = 5) in vec2 instanceRotation;
 out vec2 textureUV;
 uniform mat4 uLightMatrix;
 uniform mat4 uModel;
 uniform bool uInstanced;
 void main() {
-    vec3 local = uInstanced ? position * instanceSize + instanceCenter : position;
+    vec3 local = position;
+    if (uInstanced) {
+        local *= instanceSize;
+        local.xz = mat2(instanceRotation.x, -instanceRotation.y, instanceRotation.y, instanceRotation.x) * local.xz;
+        local += instanceCenter;
+    }
     textureUV = uv;
     gl_Position = uLightMatrix * uModel * vec4(local, 1.0);
 }

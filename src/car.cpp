@@ -737,28 +737,3 @@ CarAsset loadGameCar(const std::filesystem::path& assets, CarModel model)
     }
     return loadCar(path, model);
 }
-
-std::vector<MeshPart> loadScenery(const std::filesystem::path& path)
-{
-    const GltfFile file(path);
-    const auto& data = *file.data;
-    const cgltf_scene* scene = data.scene ? data.scene : data.scenes_count > 0 ? &data.scenes[0] : nullptr;
-    DecodedImages images;
-    std::vector<MeshPart> parts;
-    const auto visit = [&](const auto& self, const cgltf_node& node) -> void {
-        if (node.mesh) {
-            auto meshes = readMesh(node, nodeTransform(node), {0.14f, 0.38f, 0.17f}, &images);
-            parts.insert(parts.end(), std::make_move_iterator(meshes.begin()), std::make_move_iterator(meshes.end()));
-        }
-        for (std::size_t i = 0; i < node.children_count; ++i) self(self, *node.children[i]);
-    };
-    if (scene) {
-        for (std::size_t i = 0; i < scene->nodes_count; ++i) visit(visit, *scene->nodes[i]);
-    } else {
-        for (std::size_t i = 0; i < data.nodes_count; ++i) {
-            if (!data.nodes[i].parent) visit(visit, data.nodes[i]);
-        }
-    }
-    if (parts.empty()) throw std::runtime_error("No scenery mesh in " + path.string());
-    return parts;
-}
