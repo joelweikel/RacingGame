@@ -8,7 +8,7 @@ static const uint MmorpZone = 4;
 static const uint ZoneRoad = 4;
 
 struct Instance {
-    float4 color;   // albedo, thin headlight lens flag
+    float4 color;   // albedo, index of refraction (negative for thin lenses)
     float4 emission; // emitted radiance, clearcoat roughness
     float4 surface; // metal, roughness, coat, opacity
     float4 mask;    // alpha cutoff, alpha factor, lens tint or leaf transmission, geometry tag
@@ -420,7 +420,7 @@ float3 TraceSample(float3 origin, float3 direction, Hit primary, uint seed) {
         float3 albedo = Albedo(item, position, hit.uv, hit.t);
         if (dot(direction, normal) > -0.001) normal = geometric;
         color += throughput * EmittedLight(item, hit, -direction);
-        if (item.color.w > 0) {
+        if (item.color.w < 0) {
             // A thin cover transmits straight through and keeps reflection bounded at grazing angles.
             float reflectance = min(Fresnel(0.038, dot(-direction, normal)).x, 0.19);
             float3 reflected = reflect(direction, normal);
@@ -439,9 +439,17 @@ float3 TraceSample(float3 origin, float3 direction, Hit primary, uint seed) {
             continue;
         }
         if (item.surface.w < 1) {
-            float ratio = front ? 1.0 / 1.48 : 1.48;
+            float ior = item.color.w > 0 ? item.color.w : 1.48;
+            float ratio = front ? 1.0 / ior : ior;
             float3 transmission = refract(direction, normal, ratio);
-            float reflection = Fresnel(0.038, dot(-direction, normal)).x;
+            float f0 = (ior - 1.0) / (ior + 1.0);
+            float reflection = Fresnel(item.color.w > 0 ? f0 * f0 : 0.038, dot(-direction, normal)).x;
+            if (front && item.color.w > 0 && mode.x == MmorpZone) {
+                float3 cloudDirection = normalize(float3(-0.52, 0.78, -0.32));
+                float3 cloudRight = normalize(cross(float3(0, 1, 0), cloudDirection));
+                float cloud = StudioPanel(reflect(direction, normal), cloudDirection, cloudRight, float2(0.25, 0.095));
+                color += throughput * reflection * cloud * float3(4.1, 5.4, 6.5);
+            }
             if (dot(transmission, transmission) < 1e-6 || Random(seed) < reflection) {
                 direction = reflect(direction, normal);
             } else {

@@ -39,6 +39,7 @@ struct Surface {
     float clearcoat = 0.0f;
     float clearcoatRoughness = 0.17f;
     float opacity = 1.0f;
+    float refractionIndex = 0.0f;
     float lensTint = 0.28f;
     float foliageTransmission = 0.0f;
     LightControl lightControl = LightControl::Always;

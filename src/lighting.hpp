@@ -59,6 +59,7 @@ public:
 
     void begin(int width, int height, float scale);
     GLuint captureReflections(const glm::mat4& projection, float logRange);
+    GLuint zoneCloudNoise();
     void renderCampFog(const glm::mat4& clipToWorld, const glm::vec3& eye, const SceneShadows& shadows,
                        const CampLights& streetlights, const glm::vec3& lightDirection, glm::dvec2 origin, float groundHeight,
                        float time, bool night, float resolutionScale, int steps, float viewDistance);

@@ -96,6 +96,7 @@ private:
 
     void draw(const MeshBuffer& mesh, const glm::mat4& model, bool night, bool braking,
               GLuint instances = 0, GLsizei count = 0, const glm::vec3* paint = nullptr) const;
+    GLuint bakeReflectionEnvironment(bool night, bool zone, float range);
 
     std::vector<MeshBuffer> body_;
     std::vector<MeshBuffer> wheel_;
@@ -116,6 +117,7 @@ private:
     GLuint skyProgram_ = 0;
     GLuint skyArray_ = 0;
     GLuint whiteTexture_ = 0;
+    std::array<GLuint, 3> reflectionEnvironments_{};
     GLint model_ = -1;
     GLint instanced_ = -1;
     GLint textured_ = -1;
@@ -125,12 +127,15 @@ private:
     GLint receivesVehicleLights_ = -1;
     GLint sceneReflections_ = -1;
     GLint reflectionLogRange_ = -1;
+    GLint environmentRange_ = -1;
+    GLint paint_ = -1;
     VehicleLightUniforms vehicleLights_;
     CampLightUniforms campLights_;
     GLint groundHeight_ = -1;
     GLint surface_ = -1;
     GLint clearcoatRoughness_ = -1;
     GLint thinLens_ = -1;
+    GLint refractionIndex_ = -1;
     GLint foliageTransmission_ = -1;
     GLint emissive_ = -1;
     GLint lensTint_ = -1;

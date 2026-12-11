@@ -640,17 +640,9 @@ void PostProcess::renderCampFog(const glm::mat4& clipToWorld, const glm::vec3& e
     drawFullscreen();
 }
 
-void PostProcess::renderZoneClouds(const glm::mat4& clipToWorld, const glm::vec3& eye, float time, float scale, int steps)
+GLuint PostProcess::zoneCloudNoise()
 {
-    if (!cloudProgram_) {
-        cloudProgram_ = createShaderProgram(fullscreenVertex, zoneCloudFragment);
-        cloudClip_ = glGetUniformLocation(cloudProgram_, "uClipToWorld");
-        cloudEye_ = glGetUniformLocation(cloudProgram_, "uEye");
-        cloudTime_ = glGetUniformLocation(cloudProgram_, "uTime");
-        cloudSteps_ = glGetUniformLocation(cloudProgram_, "uSteps");
-        glUseProgram(cloudProgram_);
-        glUniform1i(glGetUniformLocation(cloudProgram_, "uNoise"), 1);
-
+    if (!cloudNoise_) {
         constexpr int size = 32;
         std::array<unsigned char, size * size * size> noise;
         std::mt19937 random(613u);
@@ -663,6 +655,22 @@ void PostProcess::renderZoneClouds(const glm::mat4& clipToWorld, const glm::vec3
         glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glActiveTexture(GL_TEXTURE0);
     }
+    return cloudNoise_;
+}
+
+void PostProcess::renderZoneClouds(const glm::mat4& clipToWorld, const glm::vec3& eye, float time, float scale, int steps)
+{
+    const GLuint noise = zoneCloudNoise();
+    if (!cloudProgram_) {
+        const std::string cloudCode = std::string(zoneCloudLighting) + zoneCloudFragment;
+        cloudProgram_ = createShaderProgram(fullscreenVertex, cloudCode.c_str());
+        cloudClip_ = glGetUniformLocation(cloudProgram_, "uClipToWorld");
+        cloudEye_ = glGetUniformLocation(cloudProgram_, "uEye");
+        cloudTime_ = glGetUniformLocation(cloudProgram_, "uTime");
+        cloudSteps_ = glGetUniformLocation(cloudProgram_, "uSteps");
+        glUseProgram(cloudProgram_);
+        glUniform1i(glGetUniformLocation(cloudProgram_, "uNoise"), 1);
+    }
     beginFogPass(scale, 768.0f, 432.0f);
     glUseProgram(cloudProgram_);
     glUniformMatrix4fv(cloudClip_, 1, GL_FALSE, glm::value_ptr(clipToWorld));
@@ -670,7 +678,7 @@ void PostProcess::renderZoneClouds(const glm::mat4& clipToWorld, const glm::vec3
     glUniform1f(cloudTime_, time);
     glUniform1i(cloudSteps_, steps);
     glActiveTexture(GL_TEXTURE1);
-    glBindTexture(GL_TEXTURE_3D, cloudNoise_);
+    glBindTexture(GL_TEXTURE_3D, noise);
     bindTexture(GL_TEXTURE0, depth_);
     drawFullscreen();
 }

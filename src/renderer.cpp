@@ -11,6 +11,7 @@
 #include "mmorp_zone.hpp"
 #include "shader.hpp"
 #include "shadow_sampling.hpp"
+#include "zone_clouds.hpp"
 #ifdef RACING_DXR
 #include "path_tracing.hpp"
 #endif
@@ -126,6 +127,14 @@ vec3 cloudedSky(vec3 direction, float cover) {
     vec3 cloud = uNight ? vec3(0.026, 0.038, 0.061) : vec3(0.91, 0.93, 0.95);
     return mix(skyRadiance(direction), cloud, cover * 0.66);
 }
+
+vec3 zoneSkyRadiance(vec3 ray) {
+    const vec3 opening = normalize(vec3(1.0, 0.32, 0.53));
+    float light = pow(max(0.0, dot(ray, opening)), 12.0);
+    float mistHorizon = exp(-3.4 * abs(ray.y + 0.11));
+    return mix(vec3(0.006, 0.003, 0.021), vec3(0.024, 0.019, 0.089), mistHorizon) +
+           vec3(0.05, 0.20, 0.15) * light;
+}
 )glsl";
 
 constexpr const char* materialFragment = R"glsl(
@@ -138,6 +147,7 @@ uniform vec3 uEye;
 uniform vec4 uSurface;
 uniform float uClearcoatRoughness;
 uniform bool uThinLens;
+uniform float uRefractionIndex;
 uniform float uFoliageTransmission;
 uniform vec3 uEmissive;
 uniform float uLensTint;
@@ -157,6 +167,9 @@ uniform float uGroundHeight;
 uniform bool uReceivesVehicleLights;
 uniform bool uSceneReflections;
 uniform sampler2D uReflectionScene;
+uniform highp samplerCube uReflectionEnvironment;
+uniform float uEnvironmentRange;
+uniform bool uPaint;
 uniform mat4 uViewProjection;
 uniform float uReflectionLogRange;
 
@@ -245,6 +258,43 @@ vec3 paintEnvironment(vec3 reflection) {
         ground = autobahnAlbedo(p, autobahnOffset(p), 0.12);
     }
     return mix(skyRadiance(reflection), ground * (uNight ? 0.16 : 1.0), groundMix);
+}
+
+vec3 environmentCubemap(vec3 direction, float roughness) {
+    return textureLod(uReflectionEnvironment, direction, roughness * 7.0).rgb * uEnvironmentRange;
+}
+
+vec3 refractiveGlass(vec3 view, vec3 normal, vec3 reflection, float fresnel, float roughness) {
+    vec4 clip = uViewProjection * vec4(worldPosition, 1.0);
+    vec2 uv = 0.5 + 0.5 * clip.xy / clip.w;
+    vec4 behind = textureLod(uReflectionScene, uv, 0.0);
+    float depthBehind = exp2(behind.a * uReflectionLogRange) - 1.0;
+    vec3 refraction = refract(-view, normal, 1.0 / uRefractionIndex);
+    // Project a short path into the shell and reject foreground geometry at the offset.
+    float travel = clamp(depthBehind - clip.w, 0.0, 7.0);
+    vec4 bent = uViewProjection * vec4(worldPosition + refraction * travel, 1.0);
+    vec2 bentUv = 0.5 + 0.5 * bent.xy / bent.w;
+    if (all(greaterThanEqual(bentUv, vec2(0.0))) && all(lessThanEqual(bentUv, vec2(1.0)))) {
+        vec4 shifted = textureLod(uReflectionScene, bentUv, 0.0);
+        float shiftedDepth = exp2(shifted.a * uReflectionLogRange) - 1.0;
+        if (shiftedDepth >= clip.w - max(0.15, clip.w * 0.014)) behind = shifted;
+    }
+    if (behind.a >= 0.998) {
+        // The opaque capture stores bare sky. Fill the transmitted ray with the Zone atmosphere.
+        behind.rgb = mix(behind.rgb, environmentCubemap(refraction, roughness), 0.42);
+    }
+
+    float f0 = (uRefractionIndex - 1.0) / (uRefractionIndex + 1.0);
+    float reflectance = mix(f0 * f0, 1.0, fresnel);
+    vec3 reflected = environmentCubemap(reflection, roughness);
+    float opening = max(dot(reflection, uSunDirection), 0.0);
+    reflected += vec3(2.2, 3.0, 2.7) * (pow(opening, 88.0) + 0.17 * pow(opening, 16.0));
+    vec3 cloudDirection = normalize(vec3(-0.52, 0.78, -0.32));
+    vec3 cloudRight = normalize(cross(vec3(0, 1, 0), cloudDirection));
+    float cloudHighlight = softbox(reflection, cloudDirection, cloudRight, vec2(0.25, 0.095));
+    reflected += vec3(4.1, 5.4, 6.5) * cloudHighlight;
+    vec3 transmitted = mix(behind.rgb * uColor, uColor * 0.13, uSurface.w);
+    return mix(transmitted, reflected, reflectance);
 }
 
 vec4 sceneReflection(vec3 normal, vec3 direction) {
@@ -356,9 +406,15 @@ void main() {
     float grazing = 1.0 - clamp(dot(normal, view), 0.0, 1.0);
     float grazingSquared = grazing * grazing;
     float fresnel = grazingSquared * grazingSquared * grazing;
+    if (uRefractionIndex > 0.0) {
+        pixelColor = vec4(refractiveGlass(view, normal, reflection, fresnel, roughness), 1.0);
+        return;
+    }
     vec3 averageSky = uCourse == MmorpZone ? vec3(0.065, 0.105, 0.165) :
                       (uNight ? vec3(0.017, 0.028, 0.048) : vec3(0.36, 0.43, 0.49));
-    vec3 environment = mix(skyRadiance(reflection), averageSky, roughness * 0.72);
+    bool usePaintCubemap = uPaint && !uMenuLight;
+    vec3 environment = usePaintCubemap ? environmentCubemap(reflection, roughness) :
+                       mix(skyRadiance(reflection), averageSky, roughness * 0.72);
     float direct = sunlight(normal);
     float reflectedSun = pow(max(dot(reflection, uSunDirection), 0.0), mix(160.0, 12.0, roughness));
     environment += vec3(1.4, 1.15, 0.82) * direct * reflectedSun * (1.0 - roughness * 0.64);
@@ -403,7 +459,16 @@ void main() {
     if (clearcoat > 0.0) {
         float coatGloss = 4.0 / max(uClearcoatRoughness * uClearcoatRoughness, 0.0055);
         float coatFresnel = 0.057 + 0.943 * fresnel;
-        vec3 coat = mix(paintEnvironment(reflection), averageSky, uClearcoatRoughness * 0.35);
+        vec3 coat;
+        if (usePaintCubemap) {
+            coat = environmentCubemap(reflection, uClearcoatRoughness);
+            if (uCourse != MmorpZone && reflection.y < 0.0) {
+                float ground = 0.45 * smoothstep(0.0, 0.20, -reflection.y);
+                coat = mix(coat, paintEnvironment(reflection), ground);
+            }
+        } else {
+            coat = mix(paintEnvironment(reflection), averageSky, uClearcoatRoughness * 0.35);
+        }
         if (!uMenuLight) {
             if (uSceneReflections && uFoliageTransmission == 0.0) {
                 vec4 local = sceneReflection(normal, reflection);
@@ -466,12 +531,7 @@ void main() {
     }
     vec3 ray = normalize((uClipToWorld * vec4(clipPosition, 1.0, 1.0)).xyz);
     if (uZone) {
-        const vec3 opening = normalize(vec3(1.0, 0.32, 0.53));
-        float light = pow(max(0.0, dot(ray, opening)), 12.0);
-        float horizon = exp(-3.4 * abs(ray.y + 0.11));
-        vec3 shade = mix(vec3(0.006, 0.003, 0.021), vec3(0.024, 0.019, 0.089), horizon);
-        shade += vec3(0.05, 0.20, 0.15) * light;
-        pixelColor = vec4(shade, 1.0);
+        pixelColor = vec4(zoneSkyRadiance(ray), 1.0);
         return;
     }
     float cover = cloudCover(ray);
@@ -486,6 +546,45 @@ void main() {
         }
     }
     pixelColor = vec4(sky, 1.0);
+}
+)glsl";
+
+constexpr const char* environmentFragment = R"glsl(
+in vec2 clipPosition;
+uniform int uFace;
+uniform bool uZone;
+uniform vec3 uZoneOrigin;
+uniform float uEnvironmentRange;
+out vec4 pixelColor;
+
+// The face order and axes match OpenGL's cubemap lookup convention.
+vec3 cubeDirection(vec2 p) {
+    if (uFace == 0) return vec3(1.0, -p.y, -p.x);
+    if (uFace == 1) return vec3(-1.0, -p.y, p.x);
+    if (uFace == 2) return vec3(p.x, 1.0, p.y);
+    if (uFace == 3) return vec3(p.x, -1.0, -p.y);
+    if (uFace == 4) return vec3(p.x, -p.y, 1.0);
+    return vec3(-p.x, -p.y, -1.0);
+}
+
+void main() {
+    vec3 ray = normalize(cubeDirection(clipPosition));
+    vec3 radiance;
+    if (uZone) {
+        vec4 clouds = marchZoneClouds(uZoneOrigin, ray, 490.0, 0.0, 48, 0.5);
+        radiance = (zoneSkyRadiance(ray) * clouds.a + clouds.rgb) * 2.9;
+    } else {
+        float cover = cloudCover(ray);
+        vec3 sky = skyRadiance(ray);
+        if (uNight) {
+            float moonGlow = pow(max(dot(ray, uSunDirection), 0.0), 28.0);
+            radiance = mix(sky, vec3(0.054, 0.072, 0.11), cover * 0.75);
+            radiance += vec3(0.073, 0.096, 0.15) * moonGlow;
+        } else {
+            radiance = mix(sky * 1.15, vec3(2.35, 2.47, 2.60), cover * 0.88);
+        }
+    }
+    pixelColor = vec4(radiance / uEnvironmentRange, 1.0);
 }
 )glsl";
 
@@ -1058,6 +1157,7 @@ Renderer::Renderer(const CarAsset& asset)
     glUseProgram(program_);
     glUniform1i(glGetUniformLocation(program_, "uBaseColor"), 4);
     glUniform1i(glGetUniformLocation(program_, "uReflectionScene"), 6);
+    glUniform1i(glGetUniformLocation(program_, "uReflectionEnvironment"), 7);
     skyClipToWorld_ = glGetUniformLocation(skyProgram_, "uClipToWorld");
     skyNight_ = glGetUniformLocation(skyProgram_, "uNight");
     skyCamp_ = glGetUniformLocation(skyProgram_, "uCamp");
@@ -1072,6 +1172,8 @@ Renderer::Renderer(const CarAsset& asset)
     receivesVehicleLights_ = glGetUniformLocation(program_, "uReceivesVehicleLights");
     sceneReflections_ = glGetUniformLocation(program_, "uSceneReflections");
     reflectionLogRange_ = glGetUniformLocation(program_, "uReflectionLogRange");
+    environmentRange_ = glGetUniformLocation(program_, "uEnvironmentRange");
+    paint_ = glGetUniformLocation(program_, "uPaint");
     vehicleLights_.initialize(program_);
     campLights_.initialize(program_);
     groundHeight_ = glGetUniformLocation(program_, "uGroundHeight");
@@ -1080,6 +1182,7 @@ Renderer::Renderer(const CarAsset& asset)
     lensTint_ = glGetUniformLocation(program_, "uLensTint");
     clearcoatRoughness_ = glGetUniformLocation(program_, "uClearcoatRoughness");
     thinLens_ = glGetUniformLocation(program_, "uThinLens");
+    refractionIndex_ = glGetUniformLocation(program_, "uRefractionIndex");
     foliageTransmission_ = glGetUniformLocation(program_, "uFoliageTransmission");
     eye_ = glGetUniformLocation(program_, "uEye");
     groundPass_ = glGetUniformLocation(program_, "uGroundPass");
@@ -1097,6 +1200,9 @@ Renderer::Renderer(const CarAsset& asset)
     menuTime_ = glGetUniformLocation(skyProgram_, "uTime");
     menuColor_ = glGetUniformLocation(skyProgram_, "uMenuColor");
     skyZone_ = glGetUniformLocation(skyProgram_, "uZone");
+#ifndef __EMSCRIPTEN__
+    glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
+#endif
     glEnable(GL_DEPTH_TEST);
 }
 
@@ -1104,8 +1210,74 @@ Renderer::~Renderer()
 {
     glDeleteVertexArrays(1, &skyArray_);
     glDeleteTextures(1, &whiteTexture_);
+    glDeleteTextures(static_cast<GLsizei>(reflectionEnvironments_.size()), reflectionEnvironments_.data());
     glDeleteProgram(skyProgram_);
     glDeleteProgram(program_);
+}
+
+GLuint Renderer::bakeReflectionEnvironment(bool night, bool zone, float range)
+{
+    const std::string code = std::string(skyLighting) + zoneCloudLighting + environmentFragment;
+    const GLuint program = createShaderProgram(fullscreenVertex, code.c_str());
+    const GLuint noise = post_.zoneCloudNoise();
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_3D, noise);
+    glActiveTexture(GL_TEXTURE0);
+
+    constexpr GLsizei size = 128;
+    GLuint cubemap = 0;
+    glGenTextures(1, &cubemap);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, cubemap);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+    for (int face = 0; face < 6; ++face) {
+        glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, GL_RGB10_A2, size, size, 0,
+                     GL_RGBA, GL_UNSIGNED_INT_2_10_10_10_REV, nullptr);
+    }
+
+    GLuint framebuffer = 0;
+    glGenFramebuffers(1, &framebuffer);
+    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+    glViewport(0, 0, size, size);
+    glDisable(GL_DEPTH_TEST);
+    glBindVertexArray(skyArray_);
+    glUseProgram(program);
+    glUniform1i(glGetUniformLocation(program, "uNoise"), 1);
+    glUniform1i(glGetUniformLocation(program, "uNight"), night);
+    glUniform1i(glGetUniformLocation(program, "uZone"), zone);
+    glUniform1f(glGetUniformLocation(program, "uEnvironmentRange"), range);
+    const glm::vec3 light = night ? moonDirection : sunDirection;
+    glUniform3fv(glGetUniformLocation(program, "uSunDirection"), 1, glm::value_ptr(light));
+    if (zone) {
+        const glm::vec3 origin = zoneRoadAt(0.0f).center + up;
+        glUniform3fv(glGetUniformLocation(program, "uZoneOrigin"), 1, glm::value_ptr(origin));
+    }
+
+    const GLint faceLocation = glGetUniformLocation(program, "uFace");
+    bool complete = true;
+    for (int face = 0; face < 6 && complete; ++face) {
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_CUBE_MAP_POSITIVE_X + face,
+                               cubemap, 0);
+        complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+        if (complete) {
+            glUniform1i(faceLocation, face);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+        }
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glEnable(GL_DEPTH_TEST);
+    glDeleteFramebuffers(1, &framebuffer);
+    glDeleteProgram(program);
+    if (!complete) {
+        glDeleteTextures(1, &cubemap);
+        throw std::runtime_error("Could not create reflection cubemap framebuffer");
+    }
+    glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
+    return cubemap;
 }
 
 void Renderer::draw(const MeshBuffer& mesh, const glm::mat4& model, bool night, bool braking,
@@ -1120,11 +1292,13 @@ void Renderer::draw(const MeshBuffer& mesh, const glm::mat4& model, bool night, 
     glUniformMatrix4fv(model_, 1, GL_FALSE, glm::value_ptr(model));
     const Surface& surface = mesh.surface();
     const glm::vec3 emission = surfaceEmission(surface, night, braking);
+    glUniform1i(paint_, surface.paint);
     glUniform3fv(color_, 1, glm::value_ptr(surface.paint && paint ? *paint : surface.color));
     glUniform3fv(emissive_, 1, glm::value_ptr(emission));
     glUniform1f(lensTint_, surface.lensTint);
     glUniform1f(clearcoatRoughness_, surface.clearcoatRoughness);
     glUniform1i(thinLens_, surface.thinLens);
+    glUniform1f(refractionIndex_, surface.refractionIndex);
     glUniform1f(foliageTransmission_, surface.foliageTransmission);
     glUniform4f(surface_, surface.metallic, surface.roughness, surface.clearcoat, surface.opacity);
     if (instances != 0) mesh.drawInstances(instances, count);
@@ -1279,6 +1453,19 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
             for (const auto& mesh : zoneCharacters_[i]) drawCharacter(mesh, zoneModels[i]);
         }
     };
+    const auto drawZoneCharacters = [&](bool transparent) {
+        visitZoneCharacters([&](const MeshBuffer& mesh, const glm::mat4& model) {
+            const auto& surface = mesh.surface();
+            if (surface.refractionIndex == 0.0f && (surface.opacity < 1.0f) == transparent) {
+                draw(mesh, model, true, false);
+            }
+        });
+    };
+    const bool zoneRefraction = zone && std::any_of(zoneCharacters_.begin(), zoneCharacters_.end(), [](const auto& parts) {
+        return std::any_of(parts.begin(), parts.end(), [](const MeshBuffer& mesh) {
+            return mesh.surface().refractionIndex > 0.0f;
+        });
+    });
     bool traced = false;
 #ifdef RACING_DXR
     if (graphics_.pathTracing && (!scene.menu || (scene.showCar && !scene.titleDrift))) {
@@ -1322,6 +1509,13 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
     }
     pathTracingActive_ = traced;
 #endif
+
+    const bool nightEnvironment = night && !scene.menu && !zone;
+    const std::size_t environmentIndex = zone ? 2 : nightEnvironment ? 1 : 0;
+    constexpr std::array<float, 3> environmentRanges{3.0f, 0.25f, 2.0f};
+    const float environmentRange = environmentRanges[environmentIndex];
+    auto& environment = reflectionEnvironments_[environmentIndex];
+    if (environment == 0) environment = bakeReflectionEnvironment(nightEnvironment, zone, environmentRange);
 
     SceneShadows lighting;
     lighting.nearDepth = shadow_->depthTexture();
@@ -1386,7 +1580,10 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
     glUniform1i(sceneReflections_, GL_FALSE);
     glActiveTexture(GL_TEXTURE6);
     glBindTexture(GL_TEXTURE_2D, whiteTexture_);
+    glActiveTexture(GL_TEXTURE7);
+    glBindTexture(GL_TEXTURE_CUBE_MAP, environment);
     glActiveTexture(GL_TEXTURE0);
+    glUniform1f(environmentRange_, environmentRange);
     glUniform1i(night_, night ? GL_TRUE : GL_FALSE);
     glUniform1i(menuLight_, scene.menu ? GL_TRUE : GL_FALSE);
     glUniform1i(campGround_, GL_FALSE);
@@ -1432,7 +1629,7 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
         glUseProgram(program_);
         glUniform1i(groundPass_, GL_FALSE);
         glUniform1i(receivesVehicleLights_, GL_FALSE);
-        visitZoneCharacters([&](const MeshBuffer& mesh, const glm::mat4& model) { draw(mesh, model, true, false); });
+        drawZoneCharacters(false);
     } else if (!scene.menu) {
         glUniform1i(groundPass_, GL_TRUE);
         draw(ground_, groundModel, night, false);
@@ -1446,7 +1643,7 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
     glUniform1i(groundPass_, GL_FALSE);
     glUniform1i(receivesVehicleLights_, GL_FALSE);
 
-    if (!scene.menu && graphics_.reflections && !traced) {
+    if (!scene.menu && (graphics_.reflections || zoneRefraction) && !traced) {
         const float logRange = std::log2(1.0f + viewDistance);
         const auto texture = post_.captureReflections(projection, logRange);
         glUseProgram(program_);
@@ -1454,7 +1651,7 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
         glActiveTexture(GL_TEXTURE6);
         glBindTexture(GL_TEXTURE_2D, texture);
         glActiveTexture(GL_TEXTURE0);
-        glUniform1i(sceneReflections_, GL_TRUE);
+        glUniform1i(sceneReflections_, graphics_.reflections);
         glUniform1f(reflectionLogRange_, logRange);
     }
 
@@ -1463,6 +1660,7 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
     });
 
     const auto drawGlass = [&]() {
+        if (zone) drawZoneCharacters(true);
         for (const MeshBuffer& part : body_) {
             if (part.surface().opacity < 1.0f && car.setup.shows(part.carPart())) {
                 draw(part, bodyModel, night, car.brakeLights);
@@ -1482,9 +1680,15 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
     } else
 #endif
     {
+        glEnable(GL_CULL_FACE);
+        if (zoneRefraction) {
+            glCullFace(GL_BACK);
+            visitZoneCharacters([&](const MeshBuffer& mesh, const glm::mat4& model) {
+                if (mesh.surface().refractionIndex > 0.0f) draw(mesh, model, true, false);
+            });
+        }
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        glEnable(GL_CULL_FACE);
         glDepthMask(GL_FALSE);
         glCullFace(GL_FRONT);
         drawGlass();

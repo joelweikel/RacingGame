@@ -136,7 +136,9 @@ glm::vec3 findHub(const cgltf_data& data, std::string_view socket, std::string_v
     throw std::runtime_error("Missing wheel socket: " + std::string(socket));
 }
 
-Surface readSurface(const cgltf_material* material, const glm::vec3& fallbackColor, bool carMaterials)
+enum class MaterialUsage { Car, Scenery, Zone };
+
+Surface readSurface(const cgltf_material* material, const glm::vec3& fallbackColor, MaterialUsage usage)
 {
     Surface surface;
     surface.color = fallbackColor;
@@ -158,7 +160,12 @@ Surface readSurface(const cgltf_material* material, const glm::vec3& fallbackCol
         surface.clearcoat = material->clearcoat.clearcoat_factor;
         surface.clearcoatRoughness = material->clearcoat.clearcoat_roughness_factor;
     }
-    if (!carMaterials) return surface;
+    if (usage == MaterialUsage::Zone && material->has_transmission && material->transmission.transmission_factor > 0.0f) {
+        surface.opacity = 1.0f - material->transmission.transmission_factor;
+        surface.refractionIndex = material->has_ior ? material->ior.ior : 1.5f;
+        return surface;
+    }
+    if (usage == MaterialUsage::Scenery) return surface;
 
     std::string name(blenderBaseName(material->name ? material->name : ""));
     std::transform(name.begin(), name.end(), name.begin(),
@@ -271,7 +278,7 @@ void readSceneryMaterial(MeshPart& part, const cgltf_primitive& primitive, Decod
 }
 
 std::vector<MeshPart> readMesh(const cgltf_node& node, const glm::mat4& transform, const glm::vec3& fallbackColor,
-                               DecodedImages* images = nullptr)
+                               MaterialUsage usage = MaterialUsage::Car, DecodedImages* images = nullptr)
 {
     const glm::mat3 linearTransform(transform);
     const glm::mat3 normalTransform = glm::transpose(glm::inverse(linearTransform));
@@ -293,7 +300,7 @@ std::vector<MeshPart> readMesh(const cgltf_node& node, const glm::mat4& transfor
         }
 
         MeshPart part;
-        part.surface = readSurface(primitive.material, fallbackColor, images == nullptr);
+        part.surface = readSurface(primitive.material, fallbackColor, usage);
         part.vertices.reserve(positions->count);
         for (std::size_t vertex = 0; vertex < coordinates.size(); vertex += 3) {
             const glm::vec3 position = glm::make_vec3(coordinates.data() + vertex);
@@ -718,7 +725,7 @@ std::array<std::vector<MeshPart>, 3> loadZoneCharacters(const std::filesystem::p
     constexpr std::array names{"MMORP", "Level2", "Level3"};
     for (std::size_t i = 0; i < names.size(); ++i) {
         const auto& node = meshNode(*file.data, names[i]);
-        characters[i] = readMesh(node, nodeTransform(node), {0.35f, 0.70f, 0.86f});
+        characters[i] = readMesh(node, nodeTransform(node), {0.35f, 0.70f, 0.86f}, MaterialUsage::Zone);
     }
     return characters;
 }

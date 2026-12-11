@@ -1,28 +1,13 @@
 #pragma once
 
-inline constexpr const char* zoneCloudFragment = R"glsl(
-in vec2 clipPosition;
-uniform mat4 uClipToWorld;
-uniform sampler2D uDepth;
+inline constexpr const char* zoneCloudLighting = R"glsl(
 uniform highp sampler3D uNoise;
-uniform vec3 uEye;
-uniform float uTime;
-uniform int uSteps;
-out vec4 pixelColor;
 
 float field(vec3 p) {
     return texture(uNoise, p).r;
 }
 
-void main() {
-    vec2 uv = clipPosition * 0.5 + 0.5;
-    float depth = texture(uDepth, uv).r;
-    vec4 world = uClipToWorld * vec4(clipPosition, depth * 2.0 - 1.0, 1.0);
-    vec3 delta = world.xyz / world.w - uEye;
-    float distanceToScene = length(delta);
-    vec3 ray = delta / max(distanceToScene, 0.001);
-    float limit = min(distanceToScene, 490.0);
-    float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+vec4 marchZoneClouds(vec3 eye, vec3 ray, float limit, float time, int steps, float jitter) {
     const vec3 violet = vec3(0.25, 0.048, 0.67);
     const vec3 blue = vec3(0.040, 0.17, 0.54);
     const vec3 jade = vec3(0.025, 0.63, 0.46);
@@ -32,11 +17,11 @@ void main() {
     float transmittance = 1.0;
     float last = 0.0;
     for (int i = 0; i < 56; ++i) {
-        if (i >= uSteps || transmittance < 0.015) break;
-        float fraction = float(i + 1) / float(uSteps);
+        if (i >= steps || transmittance < 0.015) break;
+        float fraction = float(i + 1) / float(steps);
         float next = limit * fraction * (0.30 + 0.70 * fraction);
-        vec3 p = uEye + ray * mix(last, next, 0.37 + jitter * 0.26);
-        float drift = uTime * 0.65;
+        vec3 p = eye + ray * mix(last, next, 0.37 + jitter * 0.26);
+        float drift = time * 0.65;
         vec3 q = p - vec3(68.0, 0.0, 79.0);
         float twist = 0.43 * sin(q.y * 0.015 + length(q.xz) * 0.009);
         q.xz = mat2(cos(twist), -sin(twist), sin(twist), cos(twist)) * q.xz;
@@ -70,6 +55,27 @@ void main() {
         transmittance *= visibility;
         last = next;
     }
-    pixelColor = vec4(glow, transmittance);
+    return vec4(glow, transmittance);
+}
+)glsl";
+
+inline constexpr const char* zoneCloudFragment = R"glsl(
+in vec2 clipPosition;
+uniform mat4 uClipToWorld;
+uniform sampler2D uDepth;
+uniform vec3 uEye;
+uniform float uTime;
+uniform int uSteps;
+out vec4 pixelColor;
+
+void main() {
+    vec2 uv = clipPosition * 0.5 + 0.5;
+    float depth = texture(uDepth, uv).r;
+    vec4 world = uClipToWorld * vec4(clipPosition, depth * 2.0 - 1.0, 1.0);
+    vec3 delta = world.xyz / world.w - uEye;
+    float distanceToScene = length(delta);
+    vec3 ray = delta / max(distanceToScene, 0.001);
+    float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    pixelColor = marchZoneClouds(uEye, ray, min(distanceToScene, 490.0), uTime, uSteps, jitter);
 }
 )glsl";

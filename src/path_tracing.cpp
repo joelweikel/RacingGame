@@ -664,7 +664,8 @@ void PathTracer::State::trace(const PathView& view, const std::vector<PathInstan
         }
         gpuTransforms_.push_back(transform);
         gpuInstances_.push_back({
-            glm::vec4(item.color, surface.thinLens ? 1.0f : 0.0f), glm::vec4(item.emission, surface.clearcoatRoughness),
+            glm::vec4(item.color, surface.thinLens ? -1.0f : surface.refractionIndex),
+            glm::vec4(item.emission, surface.clearcoatRoughness),
             {surface.metallic, surface.roughness, surface.clearcoat, surface.opacity},
             {source->alphaCutoff, source->alphaFactor, foliage ? surface.foliageTransmission : surface.lensTint,
              static_cast<float>(tag)},
