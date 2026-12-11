@@ -140,3 +140,7 @@ std::vector<CarModel> availableCars(const std::filesystem::path& assets);
 CarAsset loadCar(const std::filesystem::path& path, CarModel model = CarModel::SlimRider);
 CarAsset loadGameCar(const std::filesystem::path& assets, CarModel model);
 std::array<std::vector<MeshPart>, 3> loadZoneCharacters(const std::filesystem::path& path);
+inline constexpr std::size_t slimWalkFrameCount = 40;
+inline constexpr double slimWalkFrameRate = 24.0;
+using SlimWalkFrames = std::array<std::vector<MeshPart>, slimWalkFrameCount>;
+SlimWalkFrames loadSlimWalk(const std::filesystem::path& path);

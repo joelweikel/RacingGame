@@ -84,6 +84,43 @@ CampWorld::Campsite CampWorld::campsiteAt(double x) const
     return {center, side, side * 23.0};
 }
 
+std::optional<SlimEncounter> CampWorld::slimEncounter(const glm::vec3& player, double seconds) const
+{
+    if (course_ != Course::DerelictCamp) return std::nullopt;
+    constexpr double radius = 2.7;
+    constexpr double renderRange = 85.0;
+    constexpr double fullTurn = 6.283185307179586;
+    const auto playerWorld = origin_ + glm::dvec2(player.x, player.z);
+    const auto currentSection = cell(playerWorld.x, campInterval);
+    double nearest = renderRange;
+    std::optional<SlimEncounter> encounter;
+    for (auto section = currentSection - 1; section <= currentSection + 1; ++section) {
+        // One resident, with a stable one-in-ten chance at each campsite per world seed.
+        if (random(section, 0, 5101) >= 0.10f) continue;
+        const auto site = campsiteAt((section + 0.5) * campInterval);
+        const double phase = random(section, 0, 5102) * fullTurn;
+        const double angle = std::remainder(seconds / radius + phase, fullTurn);
+        const double x = site.x + 8.8 + radius * std::cos(angle);
+        const double z = roadCenter(x) + site.offset + site.side * (radius * std::sin(angle) - 0.6);
+        const double distance = glm::length(glm::dvec2(x, z) - playerWorld);
+        if (distance >= nearest) continue;
+
+        const double dx = -std::sin(angle);
+        const double roadSlope = roadCenter(x + 0.5) - roadCenter(x - 0.5);
+        const double dz = roadSlope * dx + site.side * std::cos(angle);
+        const double slopeX = meshHeight(x + 0.8, z) - meshHeight(x - 0.8, z);
+        const double slopeZ = meshHeight(x, z + 0.8) - meshHeight(x, z - 0.8);
+        const glm::vec3 up = glm::normalize(glm::vec3(-slopeX / 1.6, 1.0, -slopeZ / 1.6));
+        const glm::vec3 tangent(dx, 0.0, dz);
+        const auto forward = glm::normalize(tangent - up * glm::dot(tangent, up));
+        encounter = SlimEncounter{
+            localOrigin({x, z}) + glm::vec3(0.0f, static_cast<float>(meshHeight(x, z)) + 0.02f, 0.0f),
+            forward, up, seconds + phase};
+        nearest = distance;
+    }
+    return encounter;
+}
+
 float CampWorld::gravel(double x, double offset, const Campsite& site) const
 {
     const double dx = x - site.x;

@@ -1241,7 +1241,42 @@ void smokeTestCamp(const CarAsset& asset, Renderer& renderer, TireEffects& effec
     placeOnCampSurface(car, asset, camp);
     renderer.render(asset, car, ChaseCamera{}, effects, width / 2, height / 2, true, scene);
     if (glGetError() != GL_NO_ERROR) throw std::runtime_error("Camp streaming render failed after a long-distance drive");
-    std::cout << "Camp terrain, wheel contact, collisions, fog, and streaming verified.\n";
+
+    std::optional<CampWorld> encounterWorld;
+    int encounters = 0;
+    for (std::uint32_t seed = 0; seed < 128; ++seed) {
+        CampWorld candidate(seed);
+        if (candidate.slimEncounter(candidate.spawn(), 0.0)) {
+            ++encounters;
+            if (!encounterWorld) encounterWorld = candidate;
+        }
+    }
+    if (encounters < 4 || encounters > 25) throw std::runtime_error("Slim encounter frequency changed");
+    auto& world = *encounterWorld;
+    const auto start = world.slimEncounter(world.spawn(), 0.0);
+    const auto nextStep = world.slimEncounter(world.spawn(), 1.0);
+    const CampWorld highway(world.seed(), Course::Autobahn);
+    if (!nextStep || glm::length(nextStep->position - start->position) < 0.5f ||
+        std::abs(nextStep->position.y - world.surface(nextStep->position).height - 0.02f) > 0.002f ||
+        highway.slimEncounter(highway.spawn(), 0.0)) {
+        throw std::runtime_error("Slim did not wander on the camp terrain");
+    }
+    CampWorld shiftedWorld = world;
+    glm::vec3 remote{4096.0f, 0.0f, -1024.0f};
+    shiftedWorld.rebase(remote);
+    const auto shiftedSlim = shiftedWorld.slimEncounter(shiftedWorld.spawn(), 0.0);
+    if (!shiftedSlim || glm::length(shiftedSlim->position + glm::vec3(4096, 0, -1024) - start->position) > 0.001f) {
+        throw std::runtime_error("Slim changed patrol after rebasing the world");
+    }
+    scene.camp = &world;
+    car.position = start->position - glm::vec3(6.0f, 0.0f, 0.0f);
+    car.heading = 0.0f;
+    placeOnCampSurface(car, asset, world);
+    renderer.render(asset, car, ChaseCamera{}, effects, width / 2, height / 2, true, scene);
+    scene.campSeconds = 0.7;
+    renderer.render(asset, car, ChaseCamera{}, effects, width / 2, height / 2, true, scene);
+    if (glGetError() != GL_NO_ERROR) throw std::runtime_error("Slim walk failed to render");
+    std::cout << "Camp terrain, wheel contact, collisions, fog, streaming, and Slim encounter verified.\n";
 }
 
 using Window = std::unique_ptr<GLFWwindow, decltype(&glfwDestroyWindow)>;
@@ -1249,7 +1284,7 @@ using Window = std::unique_ptr<GLFWwindow, decltype(&glfwDestroyWindow)>;
 #ifdef RACING_DXR
 void smokeTestPathTracing(const CarAsset& asset, const std::filesystem::path& assets)
 {
-    Renderer renderer(asset);
+    Renderer renderer(asset, assets);
     TireEffects effects;
     CampWorld camp;
     CampWorld highwayWorld(6083u, Course::Autobahn);
@@ -1399,7 +1434,7 @@ public:
     {
         const auto i = static_cast<std::size_t>(initialAsset.model);
         cars[i] = std::move(initialAsset);
-        renderers[i] = std::make_unique<Renderer>(cars[i]);
+        renderers[i] = std::make_unique<Renderer>(cars[i], assets);
         laps.load();
     }
 
@@ -1440,6 +1475,7 @@ public:
         if (menu.takeRaceStart()) {
             if (startingFromMap && menu.course() == Course::DerelictCamp) {
                 camp = CampWorld(static_cast<std::uint32_t>(glfwGetTimerValue()));
+                campSeconds = 0.0;
             }
             reset();
             night = menu.course() == Course::DerelictCamp || menu.course() == Course::Autobahn ||
@@ -1491,6 +1527,8 @@ public:
             }
             camera.updateSpeed(glm::length(car.velocity), dt);
         }
+        if (driving && view.course == Course::DerelictCamp) campSeconds += dt;
+        view.campSeconds = campSeconds;
         audio.update(model, car, driving);
 
         ChaseCamera orbit;
@@ -1581,7 +1619,7 @@ private:
     {
         if (!renderers[i]) {
             cars[i] = loadGameCar(assets, model);
-            renderers[i] = std::make_unique<Renderer>(cars[i]);
+            renderers[i] = std::make_unique<Renderer>(cars[i], assets);
         }
         return cars[i];
     }
@@ -1608,6 +1646,7 @@ private:
     ZoneRecovery recovery;
     double previousTime = glfwGetTime();
     double accumulator = 0.0;
+    double campSeconds = 0.0;
 };
 
 void smokeTestZone(const std::filesystem::path& assets, const CarAsset& asset, Renderer& renderer, TireEffects& effects)
@@ -1748,7 +1787,7 @@ void run(const std::filesystem::path& assets, CarModel model, bool smoke, bool c
     }
 
     if (smoke) {
-        Renderer renderer(asset);
+        Renderer renderer(asset, assets);
         TireEffects effects;
         if (zoneTest) {
             smokeTestZone(assets, asset, renderer, effects);

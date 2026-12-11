@@ -3,6 +3,7 @@
 #include "car.hpp"
 #include "course.hpp"
 
+#include <optional>
 #include <unordered_map>
 
 struct CarState;
@@ -46,6 +47,13 @@ struct CampGrassTrack {
     float flattened = 0.0f;
 };
 
+struct SlimEncounter {
+    glm::vec3 position;
+    glm::vec3 forward;
+    glm::vec3 up;
+    double walkSeconds;
+};
+
 class CampWorld {
 public:
     explicit CampWorld(std::uint32_t seed = 4617u, Course course = Course::DerelictCamp) : seed_(seed), course_(course) {}
@@ -61,6 +69,7 @@ public:
     std::vector<CampGrassPlant> buildGrass(CampTile tile, int samples, GrassBand band, bool horizon = false) const;
     void trampleGrass(const CarAsset& asset, const CarState& car, float dt);
     CampGrassTrack grassTrack(glm::dvec2 position) const;
+    std::optional<SlimEncounter> slimEncounter(const glm::vec3& player, double seconds) const;
     std::uint32_t seed() const { return seed_; }
     Course course() const { return course_; }
     glm::dvec2 origin() const { return origin_; }

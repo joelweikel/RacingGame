@@ -50,7 +50,7 @@ set(audio_assets
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/gale-7252.wav"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/tire-squeal.wav")
 set(game_assets "${car_asset}" ${gale_asset} ${ui_assets} ${audio_assets} "${audio_credits}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/mmorp-zone.glb")
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/mmorp-zone.glb" "${CMAKE_CURRENT_SOURCE_DIR}/assets/slim-walk.glb")
 if(EMSCRIPTEN)
     set(web_shell "${CMAKE_CURRENT_SOURCE_DIR}/web/shell.html")
     set_target_properties(RacingGame PROPERTIES OUTPUT_NAME index SUFFIX ".html")

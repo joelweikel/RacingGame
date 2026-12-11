@@ -33,6 +33,7 @@ struct SceneView {
     bool garage = false;
     bool titleDrift = false;
     float time = 0.0f;
+    double campSeconds = 0.0;
     float menuColor = 1.0f;
     glm::vec3 ripple{0.0f, 0.0f, -1.0f};
     const CampWorld* camp = nullptr;
@@ -41,7 +42,7 @@ struct SceneView {
 
 class Renderer {
 public:
-    explicit Renderer(const CarAsset& asset);
+    Renderer(const CarAsset& asset, const std::filesystem::path& assets);
     ~Renderer();
 
     Renderer(const Renderer&) = delete;
@@ -103,6 +104,8 @@ private:
     std::vector<MeshBuffer> caliper_;
     std::unique_ptr<MeshBuffer> zoneRoad_;
     std::array<std::vector<MeshBuffer>, 3> zoneCharacters_;
+    std::filesystem::path slimWalkAsset_;
+    std::array<std::vector<MeshBuffer>, slimWalkFrameCount> slimWalk_;
     MeshBuffer ground_;
     std::unique_ptr<CampRender> camp_;
     GraphicsSettings graphics_;

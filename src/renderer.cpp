@@ -1117,8 +1117,8 @@ private:
     std::array<GLuint, batchCount> buffers_{};
 };
 
-Renderer::Renderer(const CarAsset& asset)
-    : ground_(makeGround(asset.groundHeight)), quality_(sceneryQuality()),
+Renderer::Renderer(const CarAsset& asset, const std::filesystem::path& assets)
+    : slimWalkAsset_(assets / "slim-walk.glb"), ground_(makeGround(asset.groundHeight)), quality_(sceneryQuality()),
       shadow_(std::make_unique<SunShadow>(quality_.shadowResolution))
 {
     body_.reserve(asset.body.size());
@@ -1461,6 +1461,22 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
             }
         });
     };
+    const auto slim = camp ? camp->slimEncounter(car.position, scene.campSeconds) : std::nullopt;
+    const auto visitSlim = [&](auto&& drawPart) {
+        if (!slim) return;
+        if (slimWalk_.front().empty()) {
+            const auto poses = loadSlimWalk(slimWalkAsset_);
+            for (std::size_t i = 0; i < poses.size(); ++i) {
+                for (const auto& part : poses[i]) slimWalk_[i].emplace_back(part);
+            }
+        }
+        const glm::mat3 axes(glm::cross(slim->up, slim->forward), slim->up, slim->forward);
+        glm::mat4 model(axes);
+        model[3] = glm::vec4(slim->position, 1.0f);
+        const double loop = static_cast<double>(slimWalkFrameCount) / slimWalkFrameRate;
+        const auto frame = static_cast<std::size_t>(std::fmod(slim->walkSeconds, loop) * slimWalkFrameRate);
+        for (const auto& part : slimWalk_[frame % slimWalkFrameCount]) drawPart(part, model);
+    };
     const bool zoneRefraction = zone && std::any_of(zoneCharacters_.begin(), zoneCharacters_.end(), [](const auto& parts) {
         return std::any_of(parts.begin(), parts.end(), [](const MeshBuffer& mesh) {
             return mesh.surface().refractionIndex > 0.0f;
@@ -1491,7 +1507,10 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
             if (zone) {
                 add(*zoneRoad_, identity, pathZoneRoad);
                 visitZoneCharacters([&](const MeshBuffer& mesh, const glm::mat4& model) { add(mesh, model, 0, 1); });
-            } else if (camp) camp_->traceGeometry(*camp, add);
+            } else if (camp) {
+                camp_->traceGeometry(*camp, add);
+                visitSlim([&](const MeshBuffer& mesh, const glm::mat4& model) { add(mesh, model, 0, 1); });
+            }
             else if (!scene.menu) add(ground_, groundModel, 1);
             const auto sceneTag = static_cast<unsigned>(scene.course) +
                 (static_cast<unsigned>(Course::MmorpZone) + 1u) * static_cast<unsigned>(asset.model);
@@ -1529,6 +1548,7 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
             };
             drawOpaque(drawDepth);
             if (camp) {
+                visitSlim(drawDepth);
                 camp_->drawSurfaces(*camp, matrix, [&](const MeshBuffer& mesh, const glm::mat4& model, bool) {
                     drawDepth(mesh, model);
                 });
@@ -1618,6 +1638,9 @@ void Renderer::render(const CarAsset& asset, const CarState& car, const ChaseCam
         glUniform1i(campGround_, GL_FALSE);
         camp_->drawProps([&](const MeshBuffer& prop, GLuint buffer, GLsizei count) {
             draw(prop, identity, night, false, buffer, count);
+        });
+        visitSlim([&](const MeshBuffer& part, const glm::mat4& model) {
+            draw(part, model, night, false);
         });
         if (!traced) drawGrass();
     } else if (zone) {

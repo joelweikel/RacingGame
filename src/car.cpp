@@ -730,6 +730,18 @@ std::array<std::vector<MeshPart>, 3> loadZoneCharacters(const std::filesystem::p
     return characters;
 }
 
+SlimWalkFrames loadSlimWalk(const std::filesystem::path& path)
+{
+    const GltfFile file(path);
+    SlimWalkFrames walk;
+    for (std::size_t i = 0; i < walk.size(); ++i) {
+        const auto name = "Walk_" + std::string(i < 9 ? "0" : "") + std::to_string(i + 1);
+        const auto& node = meshNode(*file.data, name);
+        walk[i] = readMesh(node, nodeTransform(node), {0.34f, 0.41f, 0.45f}, MaterialUsage::Scenery);
+    }
+    return walk;
+}
+
 std::vector<CarModel> availableCars(const std::filesystem::path& assets)
 {
     std::vector<CarModel> models{CarModel::SlimRider};
