@@ -2,7 +2,7 @@
 
 A WIP multiplayer party racing game set in the MMORP universe. Planned targets are WebAssembly, Wii U, and native PC with advanced graphics.
 
-Get the Windows build from [GitHub Releases](https://github.com/joelweikel/RacingGame/releases). Extract the ZIP and run `RacingGame.exe` with the included `assets` folder beside it.
+[Play in your browser](https://joelweikel.github.io/RacingGame/) or get the Windows build from [GitHub Releases](https://github.com/joelweikel/RacingGame/releases). On Windows, extract the ZIP and run `RacingGame.exe` with the included `assets` folder beside it.
 
 The car and track screenshots below were captured on Windows with DXR path tracing at **4 samples per pixel**.
 
@@ -45,14 +45,16 @@ MMORP Zone and Dustline Oval run as unlimited time trials. The HUD shows your la
 
 Choose **Autobahn** in Map Select for an endless four-lane highway raised above grassy hills with scattered trees. A concrete median and steel guardrails line the road. It starts at night with working headlights and street lamps. Press **N** to switch to daylight.
 
-## Derelict Camp trees
+## Derelict Camp
 
-Select **Play â†’ Derelict Camp** for the endless mountain road. It starts at night. **N** toggles daylight on the default keyboard layout.
+Choose **Derelict Camp** in Map Select for an endless mountain road. It starts at night. **N** toggles daylight on the default keyboard layout.
+
+Keep an eye on the campsites off the road. Slim occasionally wanders among the camp structures and keeps walking when you drive past.
 
 ![Dark-red SlimRider drifting on the Derelict Camp road with the splitter equipped](screenshots/slimrider-derelict-camp.png)
 Wind-swept grass is sparse in the distance and fills in near the car. It recovers after the tires flatten it. On Windows, Automatic chooses a preset from CPU threads, system RAM, and graphics memory. WebGL defaults to Low.
 
-Choose a graphics preset, scenery LOD, render scale, bloom, or track reflections under **Settings â†’ Graphics**. Track reflections use nearby visible scenery and fall back to the sky and track colors. Headlights turn on at night, and rear lights cast a red glow when the car brakes or drives at night. With High scenery LOD, the landscape extends to 1.59 km and scattered grass to 315 m. The High graphics preset uses two 4096Ã—4096 shadow maps for near and distant shadows.
+Choose a graphics preset, scenery LOD, render scale, bloom, or track reflections under **Settings → Graphics**. Track reflections use nearby visible scenery and fall back to the sky and track colors. Headlights turn on at night, and rear lights cast a red glow when the car brakes or drives at night. With High scenery LOD, the landscape extends to 1.59 km and scattered grass to 315 m. The High graphics preset uses two 4096×4096 shadow maps for near and distant shadows.
 
 ![Graphics settings with Path tracing set to 4 samples](screenshots/ui/settings.png)
 
