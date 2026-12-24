@@ -333,15 +333,10 @@ void drawLapTimes(UiDraw& ui, const LapTimes& times)
 void drawHud(UiDraw& ui, const CarState& car, CarModel model, std::string_view course,
              std::string_view pauseKey, bool active, float time, bool modeHovered)
 {
-    const auto& spec = engineSpec(model, car.setup.engine);
     const auto view = ui.viewportBounds();
     const glm::vec2 corner{view.x + view.w - 25, view.y + view.h - 25};
-    const auto mph = std::min(999L, std::lround(glm::length(car.velocity) * metersPerSecondToMph));
-    const auto speed = std::to_string(mph);
     const bool gale = model == CarModel::Gale;
     const bool maelstrom = model == CarModel::Maelstrom;
-    const bool turbine = isTurbine(model, car.setup.engine);
-    const bool ev = electricOnly(model, car);
     indicators(ui, view, course, carSpec(model).name, pauseKey, active, gale || maelstrom);
     const auto button = driveModeButton(ui);
     const auto mode = driveModeName(driveMode(model, car));
@@ -356,6 +351,18 @@ void drawHud(UiDraw& ui, const CarState& car, CarModel model, std::string_view c
         ui.line(tip - glm::vec2(4, 4), tip, 1.5f, buttonText);
         ui.line(tip, tip + glm::vec2(-4, 4), 1.5f, buttonText);
     }
+    drawInstruments(ui, corner, car, model, active, time);
+}
+
+void drawInstruments(UiDraw& ui, glm::vec2 corner, const CarState& car, CarModel model, bool active, float time)
+{
+    const auto& spec = engineSpec(model, car.setup.engine);
+    const auto mph = std::min(999L, std::lround(glm::length(car.velocity) * metersPerSecondToMph));
+    const auto speed = std::to_string(mph);
+    const bool gale = model == CarModel::Gale;
+    const bool maelstrom = model == CarModel::Maelstrom;
+    const bool turbine = isTurbine(model, car.setup.engine);
+    const bool ev = electricOnly(model, car);
     if (maelstrom) maelstromHud(ui, corner, car, spec, speed, turbine, ev, time);
     else if (gale) galeHud(ui, corner, car, spec, speed, time);
     else slimHud(ui, corner, car, spec, speed, active);

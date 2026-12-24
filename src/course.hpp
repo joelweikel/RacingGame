@@ -5,12 +5,13 @@
 
 class CampWorld;
 
-enum class Course { TestGrid, DustlineOval, DerelictCamp, Autobahn, MmorpZone };
+enum class Course { TestGrid, DustlineOval, DerelictCamp, Autobahn, MmorpZone, DragStrip = 5 };
 enum class GroundSurface { Asphalt, Dirt, Gravel, Sand };
 
 inline constexpr float ovalStraightHalfLength = 46.0f;
 inline constexpr float ovalTurnRadius = 26.0f;
 inline constexpr float ovalRoadHalfWidth = 5.6f;
+inline constexpr float dragFinish = 402.336f;
 
 inline constexpr float autobahnRepeat = 2048.0f;
 inline constexpr float autobahnFrequency = 6.28318530718f / autobahnRepeat;

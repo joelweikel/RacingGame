@@ -462,7 +462,7 @@ void drive(CarState& car, const CarAsset& asset, const DriveInput& input, float 
     const EngineSpec& engine = engineSpec(asset.model, car.setup.engine);
     const bool maelstrom = asset.model == CarModel::Maelstrom;
     const DriveMode mode = driveMode(asset.model, car);
-    const bool assists = mode == DriveMode::Street || mode == DriveMode::Comfort || mode == DriveMode::EV;
+    const bool assists = tractionControlEnabled(mode);
     const bool absEnabled = assists || mode == DriveMode::Track || mode == DriveMode::TrackAggressive;
     const bool ev = mode == DriveMode::EV;
     const bool turbine = isTurbine(asset.model, car.setup.engine) && !ev;

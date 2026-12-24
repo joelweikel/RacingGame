@@ -2,11 +2,12 @@
 
 #include <memory>
 
-#include "driving.hpp"
+#include "chase_camera.hpp"
 #include "lighting.hpp"
 #include "scenery_quality.hpp"
 #include "tire_effects.hpp"
 #include "vehicle_lights.hpp"
+#include "local_session.hpp"
 
 #include "graphics.hpp"
 
@@ -14,18 +15,7 @@
 class PathTracer;
 #endif
 
-struct ChaseCamera {
-    float yaw = 0.0f;
-    float pitch = 0.0f;
-    float recenterDelay = 0.0f;
-    float speedEffect = 0.0f;
-    float vibrationPhase = 0.0f;
-
-    void orbit(const glm::vec2& delta);
-    void update(const glm::vec2& mouseDelta, bool looking, float dt);
-    void updateSpeed(float metersPerSecond, float dt);
-};
-
+class Renderer;
 struct SceneView {
     Course course = Course::TestGrid;
     bool menu = false;
@@ -38,6 +28,11 @@ struct SceneView {
     glm::vec3 ripple{0.0f, 0.0f, -1.0f};
     const CampWorld* camp = nullptr;
     const std::array<std::vector<MeshPart>, 3>* zoneCharacters = nullptr;
+    const LocalSession* localSession = nullptr;
+    const CarAsset* secondAsset = nullptr;
+    const Renderer* secondRenderer = nullptr;
+    TireEffects* secondEffects = nullptr;
+    int dragSignal = 0;
 };
 
 class Renderer {
@@ -107,6 +102,7 @@ private:
     std::filesystem::path slimWalkAsset_;
     std::array<std::vector<MeshBuffer>, slimWalkFrameCount> slimWalk_;
     MeshBuffer ground_;
+    std::array<std::vector<MeshBuffer>,6> dragMeshes_;
     std::unique_ptr<CampRender> camp_;
     GraphicsSettings graphics_;
 #ifdef RACING_DXR

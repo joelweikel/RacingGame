@@ -45,6 +45,7 @@ struct Surface {
     LightControl lightControl = LightControl::Always;
     bool paint = false;
     bool thinLens = false;
+    bool window = false;
 };
 
 struct MeshPart {

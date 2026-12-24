@@ -23,9 +23,9 @@ endif()
 FetchContent_MakeAvailable(glm cgltf nlohmann_json stb miniaudio)
 
 add_executable(RacingGame
-    src/main.cpp src/car.cpp src/driving.cpp src/renderer.cpp src/hud.cpp src/tire_effects.cpp src/lighting.cpp
+    src/main.cpp src/car.cpp src/specs.cpp src/driving.cpp src/chase_camera.cpp src/tire_simulation.cpp src/renderer.cpp src/hud.cpp src/tire_effects.cpp src/lighting.cpp
     src/audio.cpp src/engine_sound.cpp src/controls.cpp src/menu.cpp src/ui_draw.cpp src/camp.cpp
-    src/grass_renderer.cpp src/camp_trees.cpp src/scenery_quality.cpp src/mmorp_zone.cpp src/lap_timer.cpp)
+    src/grass_renderer.cpp src/camp_trees.cpp src/scenery_quality.cpp src/mmorp_zone.cpp src/lap_timer.cpp src/lap_storage.cpp)
 target_compile_features(RacingGame PRIVATE cxx_std_17)
 target_include_directories(RacingGame SYSTEM PRIVATE "${cgltf_SOURCE_DIR}" "${stb_SOURCE_DIR}" "${miniaudio_SOURCE_DIR}")
 target_link_libraries(RacingGame PRIVATE glm::glm nlohmann_json::nlohmann_json)
@@ -35,6 +35,7 @@ set(car_asset "${CMAKE_CURRENT_SOURCE_DIR}/assets/cars.glb")
 file(GLOB gale_asset CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/gale.glb")
 set(ui_assets
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/map-previews.jpg"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/red-mesa.jpg"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/Barlow-SemiBold.ttf"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/BarlowCondensed-ExtraBoldItalic.ttf"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/Barlow-OFL.txt"
@@ -120,4 +121,11 @@ if(gale_asset)
     add_test(NAME gale_smoke COMMAND RacingGame --smoke-test --gale)
     add_test(NAME slim_cruiser_smoke COMMAND RacingGame --smoke-test --slim-cruiser)
     add_test(NAME maelstrom_smoke COMMAND RacingGame --smoke-test --maelstrom)
+endif()
+
+if(WIN32)
+    add_executable(wiiu_bake EXCLUDE_FROM_ALL wiiu/bake.cpp src/car.cpp src/specs.cpp)
+    target_compile_features(wiiu_bake PRIVATE cxx_std_17)
+    target_include_directories(wiiu_bake PRIVATE src "${cgltf_SOURCE_DIR}" "${stb_SOURCE_DIR}")
+    target_link_libraries(wiiu_bake PRIVATE glm::glm nlohmann_json::nlohmann_json)
 endif()

@@ -1,6 +1,8 @@
 #pragma once
 
+#ifndef ESPRESSO
 #include "graphics.hpp"
+#endif
 #include "course.hpp"
 
 #include <array>
@@ -24,8 +26,14 @@ struct UiBox {
 
 class UiDraw {
 public:
+#ifdef ESPRESSO
+    explicit UiDraw(std::vector<struct RasterVertex>& batch): vertices(batch) {}
+    float zoom=1;
+    glm::vec2 offset{0};
+#else
     explicit UiDraw(const std::filesystem::path& assets);
     ~UiDraw();
+#endif
     UiDraw(const UiDraw&) = delete;
     UiDraw& operator=(const UiDraw&) = delete;
 
@@ -53,6 +61,11 @@ public:
     float measure(std::string_view value, float size, UiFont font = UiFont::Label) const;
 
 private:
+#ifdef ESPRESSO
+    std::vector<struct RasterVertex>& vertices;
+    RasterVertex vertex(glm::vec2 p,glm::vec4 c) const;
+    void quad(glm::vec2 a,glm::vec2 b,glm::vec2 c,glm::vec2 d,glm::vec4 lo,glm::vec4 hi);
+#else
     struct Vertex {
         glm::vec2 position, uv;
         glm::vec4 color;
@@ -80,4 +93,5 @@ private:
     std::array<GLuint, 2> bloomFrames_{}, bloomTextures_{};
     GLint viewportUniform_ = -1, scaleUniform_ = -1, originUniform_ = -1;
     GLint blurStep_ = -1;
+#endif
 };

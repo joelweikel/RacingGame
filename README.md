@@ -21,6 +21,16 @@ The car and track screenshots below were captured on Windows with DXR path traci
 
 Choose a car under **Play** to open its garage. The RGB sliders adjust the body paint and brake calipers together. The garage shows engine specs and live horsepower and torque curves, and the hood intake shows how much horsepower it adds. The splitter and upgraded rear wing increase grip at speed and add drag. The stock wing is fitted whenever the upgrade is off.
 
+## Local multiplayer
+
+Choose **Multiplayer** with two controllers connected, or use the keyboard for Player 1 and one controller for Player 2. On Wii U, use the GamePad for Player 1 and a Pro Controller for Player 2.
+
+Both drivers can choose cars, adjust paint and fit parts at the same time. Use Up and Down to select a row and Left and Right to change it. Press Up from **Car** to jump to **Ready**, then confirm with **A** or **Enter**. Once both drivers are ready, Player 1 starts **Red Mesa Dragway**, the only multiplayer course. Either player can go back to the garage from map selection.
+
+Hold accelerate and reverse together to stage both cars. Release reverse on green and stay in your lane. The first valid finish wins, and the second driver can still record a time. Player 1 can press **Enter** or **A** after the result for a rematch.
+
+## Car customization
+
 Gale, SlimRider, and Slim Cruiser offer an Orange Autos turbo diesel swap. Slim Cruiser can also take a 431 hp Joeltech 3.0 L turbo inline-five. Maelstrom's swap is a 67 hp Morris Minor inline-four. Each car's setup is saved when you leave the garage.
 
 Drag the preview or use the look controls to orbit the car. The default look controls are the right stick or **I**, **J**, **K**, and **L**.
@@ -32,6 +42,14 @@ Hold **Z** or click and hold the left stick to disengage the clutch. At a stop, 
 Click **Drive mode** in the HUD, press **V**, or click the right stick to cycle modes. Street and Comfort enable traction control, stability control, and ABS. Track keeps ABS active. Derelíct and Off disable all three. The stock Maelstrom starts in Street, can run on its electric motors alone in EV, and spools the turbine for extra downforce under braking in Track (Aggressive).
 
 In Derelict Camp, aim a nearby exhaust outlet at the grass to see it bend. Gasoline cars spit flames on high-RPM shifts under throttle. Floor the diesel from low boost to roll coal, and watch the boost gauge as the turbo spools.
+
+## Red Mesa Dragway
+
+Choose **Play** and select **Red Mesa Dragway** for a solo quarter-mile run. Hold Accelerate and Reverse together to stage. Keep both held through the three amber lights, then release Reverse on green. With default keyboard controls, hold **W + S**, release **S**, and press **R** to retry. An early release or leaving your lane invalidates the run.
+
+The timer shows your reaction to green separately from your elapsed time over 402.336 m. At the finish it locks in both times and your speed. This course uses the raster renderer.
+
+![Gale staged at the Red Mesa Dragway starting lights](screenshots/red-mesa-dragway.png)
 
 ## MMORP Zone
 
@@ -64,4 +82,4 @@ Derelict Camp generates its trees from the world seed. Nearby trees on Windows w
 
 Set **Path tracing** to **1**, **2**, or **4 samples** under **Settings → Graphics** for multi-bounce lighting, reflections, and glass. Higher settings reduce noise at the cost of GPU time. Still car previews accumulate samples until the view or car setup changes. The mode uses DXR 1.1, Shader Model 6.6, and Win32 OpenGL texture sharing. The Windows build compiles its shaders with DXC when available. The game defaults to raster rendering and uses it on unsupported hardware and in the browser. The light transport is based on the [NVIDIA RTXPT Intro Sample](https://github.com/NVIDIA-RTX/RTXPT/blob/main/Docs/intro-sample.md).
 
-Run `RacingGame.exe --path-tracing-smoke --gale` on a supported PC to check all five courses and compare Test Grid frame times at 1080p and 1440p.
+Run `RacingGame.exe --path-tracing-smoke --gale` on a supported PC to check the five path-traced courses and compare Test Grid frame times at 1080p and 1440p.

@@ -12,6 +12,16 @@ inline constexpr float metersPerSecondToMph = 2.2369363f;
 
 enum class DriveMode { Street, Comfort, Track, Derelict, Off, EV, TrackAggressive };
 
+constexpr bool tractionControlEnabled(DriveMode mode)
+{
+    return mode == DriveMode::Street || mode == DriveMode::Comfort || mode == DriveMode::EV;
+}
+
+inline float stickAmount(float value)
+{
+    return glm::clamp((value - 0.16f) / 0.84f, 0.0f, 1.0f);
+}
+
 struct DriveInput {
     float throttle = 0.0f;
     float steering = 0.0f;

@@ -11,7 +11,8 @@ public:
     ~GameAudio();
     GameAudio(const GameAudio&) = delete;
     GameAudio& operator=(const GameAudio&) = delete;
-    void update(CarModel model, const CarState& car, bool driving);
+    void update(CarModel model, const CarState& car, bool driving, const CarState* rival = nullptr,
+                CarModel rivalModel = CarModel::SlimRider);
 
 private:
     struct Playback;

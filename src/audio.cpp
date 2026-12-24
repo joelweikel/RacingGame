@@ -74,9 +74,7 @@ constexpr float tau = 6.28318531f;
 
 } // namespace
 
-struct GameAudio::Playback {
-    ma_device device{};
-    bool open = false;
+struct MotorVoice {
     std::atomic<float> targetRpm{idleRpm}, targetThrottle{0.0f}, targetSlip{0.0f}, targetSpeed{0.0f}, targetGain{0.0f};
     std::atomic<float> targetTurbo{0.0f}, targetBoost{0.0f};
     std::atomic<float> targetTurbineCoupling{1.0f};
@@ -103,7 +101,9 @@ struct GameAudio::Playback {
     int pops = 0, untilPop = 0;
     std::uint32_t noiseState = 591762u;
 
-    explicit Playback(const std::filesystem::path& assets)
+    void update(CarModel model,const CarState& car,bool driving);
+
+    explicit MotorVoice(const std::filesystem::path& assets)
     {
         for (std::size_t i = 0; i < recordings.size(); ++i) recordings[i].load(assets / galeRecordings[i]);
         galeIdle.load(assets / "gale-1230.wav");
@@ -113,23 +113,6 @@ struct GameAudio::Playback {
         tires.load(assets / "tire-squeal.wav");
         dieselRecording.load(assets / "diesel-idle.wav");
 
-        auto config = ma_device_config_init(ma_device_type_playback);
-        config.playback.format = ma_format_f32;
-        config.playback.channels = 2;
-        config.sampleRate = gameAudioRate;
-        config.periodSizeInFrames = 512;
-        config.pUserData = this;
-        config.dataCallback = [](ma_device* device, void* output, const void*, ma_uint32 frames) {
-            static_cast<Playback*>(device->pUserData)->render(static_cast<float*>(output), frames);
-        };
-        if (ma_device_init(nullptr, &config, &device) != MA_SUCCESS) return;
-        open = ma_device_start(&device) == MA_SUCCESS;
-        if (!open) ma_device_uninit(&device);
-    }
-
-    ~Playback()
-    {
-        if (open) ma_device_uninit(&device);
     }
 
     float random()
@@ -152,7 +135,7 @@ struct GameAudio::Playback {
         return mix(samples[lo], samples[lo + 1], blend);
     }
 
-    void render(float* output, ma_uint32 frames)
+    void render(float* output, ma_uint32 frames, int lane = -1)
     {
         const float revs = targetRpm.load(std::memory_order_relaxed);
         const float throttle = targetThrottle.load(std::memory_order_relaxed);
@@ -285,16 +268,58 @@ struct GameAudio::Playback {
                     air * (side == 0 ? 1.0f : 0.87f) + tire;
                 dc[side] += (signal - dc[side]) * 0.0019f;
                 const float centered = (signal - dc[side]) * gain;
-                output[frame * 2 + side] = centered / (1.0f + 0.45f * std::abs(centered));
+                const auto sample = centered / (1.0f + 0.45f * std::abs(centered));
+                const auto mix = sample * (int(side)==lane ? .68f : .32f);
+                auto& channel = output[frame * 2 + side];
+                if (lane == 1) channel += mix;
+                else channel = lane == 0 ? mix : sample;
             }
         }
+    }
+};
+
+struct GameAudio::Playback {
+    ma_device device{};
+    bool open = false;
+    MotorVoice primary, secondary;
+    std::atomic<bool> paired{false};
+
+    explicit Playback(const std::filesystem::path& assets) : primary(assets), secondary(assets)
+    {
+        auto config = ma_device_config_init(ma_device_type_playback);
+        config.playback.format = ma_format_f32;
+        config.playback.channels = 2;
+        config.sampleRate = gameAudioRate;
+        config.periodSizeInFrames = 512;
+        config.pUserData = this;
+        config.dataCallback = [](ma_device* device, void* output, const void*, ma_uint32 frames) {
+            auto& audio = *static_cast<Playback*>(device->pUserData);
+            const bool pair = audio.paired.load(std::memory_order_acquire);
+            audio.primary.render(static_cast<float*>(output), frames, pair ? 0 : -1);
+            if (pair) audio.secondary.render(static_cast<float*>(output), frames, 1);
+        };
+        if (ma_device_init(nullptr, &config, &device) != MA_SUCCESS) return;
+        open = ma_device_start(&device) == MA_SUCCESS;
+        if (!open) ma_device_uninit(&device);
+    }
+
+    ~Playback()
+    {
+        if (open) ma_device_uninit(&device);
     }
 };
 
 GameAudio::GameAudio(const std::filesystem::path& assets) : playback_(std::make_unique<Playback>(assets)) {}
 GameAudio::~GameAudio() = default;
 
-void GameAudio::update(CarModel model, const CarState& car, bool driving)
+void GameAudio::update(CarModel model, const CarState& car, bool driving, const CarState* rival, CarModel rivalModel)
+{
+    playback_->primary.update(model,car,driving);
+    if (rival) playback_->secondary.update(rivalModel,*rival,driving);
+    playback_->paired.store(rival != nullptr,std::memory_order_release);
+}
+
+void MotorVoice::update(CarModel model, const CarState& car, bool driving)
 {
     float skid = 0.0f, totalSlip = 0.0f;
     for (const auto& wheel : car.wheels) {
@@ -304,18 +329,18 @@ void GameAudio::update(CarModel model, const CarState& car, bool driving)
     const float speed = glm::length(car.velocity);
     const float motion = smooth(1.0f, 6.0f, speed);
     const float load = driving ? car.engineLoad : 0.0f;
-    playback_->model.store(model, std::memory_order_relaxed);
-    playback_->engineChoice.store(car.setup.engine, std::memory_order_relaxed);
-    playback_->electricOnlyMode.store(electricOnly(model, car), std::memory_order_relaxed);
-    playback_->afterfire.store(driving && car.afterfire > 0.0f, std::memory_order_relaxed);
-    playback_->targetTurbo.store(driving ? car.turboSpeed : 0.0f, std::memory_order_relaxed);
-    playback_->targetBoost.store(driving ? car.boost : 0.0f, std::memory_order_relaxed);
-    playback_->targetTurbineCoupling.store(car.turbineCoupling, std::memory_order_relaxed);
-    playback_->targetTurbineEngagements.store(car.turbineEngagements, std::memory_order_relaxed);
-    playback_->targetRpm.store(std::max(car.rpm, idleRpm), std::memory_order_relaxed);
-    playback_->targetThrottle.store(load, std::memory_order_relaxed);
-    playback_->targetSlip.store(driving ? (skid * 0.76f + totalSlip * 0.06f) * motion : 0.0f, std::memory_order_relaxed);
-    playback_->targetSpeed.store(driving ? speed : 0.0f, std::memory_order_relaxed);
-    playback_->shifting.store(driving && car.shiftTime > 0.0f, std::memory_order_relaxed);
-    playback_->targetGain.store(driving ? 0.82f : 0.0f, std::memory_order_relaxed);
+    this->model.store(model, std::memory_order_relaxed);
+    this->engineChoice.store(car.setup.engine, std::memory_order_relaxed);
+    this->electricOnlyMode.store(electricOnly(model, car), std::memory_order_relaxed);
+    this->afterfire.store(driving && car.afterfire > 0.0f, std::memory_order_relaxed);
+    this->targetTurbo.store(driving ? car.turboSpeed : 0.0f, std::memory_order_relaxed);
+    this->targetBoost.store(driving ? car.boost : 0.0f, std::memory_order_relaxed);
+    this->targetTurbineCoupling.store(car.turbineCoupling, std::memory_order_relaxed);
+    this->targetTurbineEngagements.store(car.turbineEngagements, std::memory_order_relaxed);
+    this->targetRpm.store(std::max(car.rpm, idleRpm), std::memory_order_relaxed);
+    this->targetThrottle.store(load, std::memory_order_relaxed);
+    this->targetSlip.store(driving ? (skid * 0.76f + totalSlip * 0.06f) * motion : 0.0f, std::memory_order_relaxed);
+    this->targetSpeed.store(driving ? speed : 0.0f, std::memory_order_relaxed);
+    this->shifting.store(driving && car.shiftTime > 0.0f, std::memory_order_relaxed);
+    this->targetGain.store(driving ? 0.82f : 0.0f, std::memory_order_relaxed);
 }

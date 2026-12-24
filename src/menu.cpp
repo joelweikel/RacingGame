@@ -1,4 +1,5 @@
 #include "menu.hpp"
+#include "local_ui.hpp"
 #ifdef RACING_DXR
 #include "path_tracing.hpp"
 #endif
@@ -71,7 +72,7 @@ constexpr UiBox mapOverlay{332, 72, 616, 575};
 constexpr UiBox mapOverlayPhoto{356, 185, 568, 319.5f};
 constexpr UiBox mapCancelButton{356, 548, 176, 70};
 constexpr UiBox mapStartButton{548, 548, 376, 70};
-constexpr std::array courses{Course::TestGrid, Course::DustlineOval, Course::DerelictCamp, Course::Autobahn, Course::MmorpZone};
+constexpr std::array courses{Course::TestGrid, Course::DustlineOval, Course::DerelictCamp, Course::Autobahn, Course::MmorpZone, Course::DragStrip};
 constexpr UiBox startButton{72, 488, 340, 72};
 constexpr UiBox garagePreview{550, 105, 650, 315};
 constexpr int engineRow = 6;
@@ -365,6 +366,7 @@ std::string_view courseName(Course course)
     case Course::MmorpZone: return "MMORP Zone";
     case Course::DerelictCamp: return "Derelict Camp";
     case Course::DustlineOval: return "Dustline Oval";
+    case Course::DragStrip: return "Red Mesa Dragway";
     default: return "Test Grid";
     }
 }
@@ -467,7 +469,7 @@ int Menu::count() const
     case Screen::Main: return 3;
     case Screen::Cars: return static_cast<int>(cars_.size());
     case Screen::Garage: return garageContinue + 1;
-    case Screen::Maps: return static_cast<int>(courses.size());
+    case Screen::Maps: return multiplayer_ ? 1 : static_cast<int>(courses.size());
     case Screen::Pause: return 4;
     default: return 0;
     }
@@ -490,13 +492,14 @@ UiBox Menu::option(int index) const
 
 void Menu::open(Screen next)
 {
+    if (next == Screen::Main) multiplayer_ = false;
     if (screen_ == Screen::Garage && next != Screen::Garage) saveGarage();
     screen_ = pending_ = next;
     entered_ = time_;
     capture_ = -1;
     mapStartOpen_ = false;
     focus_ = next == Screen::Cars ? static_cast<int>(std::find(cars_.begin(), cars_.end(), selectedCar_) - cars_.begin()) :
-             next == Screen::Maps ? static_cast<int>(std::find(courses.begin(), courses.end(), course_) - courses.begin()) :
+             next == Screen::Maps && !multiplayer_ ? static_cast<int>(std::find(courses.begin(), courses.end(), course_) - courses.begin()) :
              next == Screen::Garage ? garageContinue : next == Screen::Settings ? -1 : 0;
     dragPaint_ = -1;
     orbitDragging_ = false;
@@ -525,6 +528,32 @@ void Menu::update(Controls& controls, glm::vec2 cursor, float dt)
         if (time_ - rippleAt_ >= 0.37f) {
             startingRace_ = pending_ == Screen::Drive;
             open(pending_);
+        }
+        return;
+    }
+    if (screen_ == Screen::LocalGarage) {
+        for (int i = 0; i < 2; ++i) {
+            const auto& m = controls.localMenu(i);
+            if (local.update(i, int(m.right)-m.left, int(m.down)-m.up, m.confirm, m.back, dt, m.horizontalHeld)) {
+                controls.endLocalSession();
+                open(Screen::Main);
+                focus_ = 1;
+                return;
+            }
+        }
+        if (local.complete() && controls.localP1Connected() && controls.localP2Connected()) {
+            course_ = Course::DragStrip;
+            open(Screen::Maps);
+        }
+        return;
+    }
+    if (screen_ == Screen::Maps && multiplayer_) {
+        if (input.back || controls.localMenu(1).back || (input.click && UiBox{62,615,285,66}.contains(cursor))) {
+            for (auto& p : local.players) p.ready = false;
+            open(Screen::LocalGarage);
+        } else if ((input.confirm || (input.click && UiBox{66,507,445,70}.contains(cursor))) &&
+                   controls.localP1Connected() && controls.localP2Connected()) {
+            transition(Screen::Drive, mapStartButton.center());
         }
         return;
     }
@@ -617,7 +646,16 @@ void Menu::update(Controls& controls, glm::vec2 cursor, float dt)
 
     switch (screen_) {
     case Screen::Main:
-        if (focus_ == 0) transition(Screen::Cars, option(0).center());
+        if (focus_ == 0) { multiplayer_ = false; transition(Screen::Cars, option(0).center()); }
+        if (focus_ == 1) {
+            if (controls.gamepadConnected()) {
+                multiplayer_ = true;
+                controls.beginLocalSession();
+                local.begin(cars_);
+                course_ = Course::DragStrip;
+                transition(Screen::LocalGarage, option(1).center());
+            }
+        }
         if (focus_ == 2) { settingsReturn_ = Screen::Main; open(Screen::Settings); }
         break;
     case Screen::Cars: open(Screen::Garage); break;
@@ -977,12 +1015,30 @@ CarModel Menu::displayedCar() const
         const auto slim = static_cast<std::size_t>(std::find(cars_.begin(), cars_.end(), CarModel::SlimRider) - cars_.begin());
         return cars_[(slim + index) % cars_.size()];
     }
-    return selectedCar_;
+    return playerCar();
+}
+
+static localUi::Devices devices(const Controls& controls)
+{
+    return {controls.localP1UsesKeyboard(),{controls.localP1Connected(),controls.localP2Connected()}};
+}
+
+void Menu::drawLocalRace(UiDraw& ui,const Controls& controls,const LocalSession& session) const
+{
+    std::array<std::string,2> stage,reverse;
+    for (int i=0;i<2;++i) {
+        const bool pad = i || !controls.localP1UsesKeyboard();
+        reverse[i] = controls.binding(int(Action::Reverse),pad);
+        stage[i] = controls.binding(int(Action::Accelerate),pad)+" + "+reverse[i];
+    }
+    localUi::race(ui,local,session,devices(controls),stage,reverse);
 }
 
 void Menu::draw(UiDraw& ui, const Controls& controls) const
 {
     if (screen_ == Screen::Drive) return;
+    if (screen_ == Screen::LocalGarage) return localUi::garage(ui,local,devices(controls));
+    if (multiplayer_ && screen_ == Screen::Maps) return localUi::maps(ui,local,devices(controls));
     const bool pad = controls.usingGamepad();
     const auto model = displayedCar();
     const auto& spec = carSpec(model);
@@ -1022,7 +1078,9 @@ void Menu::draw(UiDraw& ui, const Controls& controls) const
                 UiBox box = option(i);
                 const float enter = std::clamp(1.0f - (time_ - entered_ - i * 0.035f) * 4.5f, 0.0f, 1.0f);
                 box.x -= enter * enter * 46.0f;
-                button(ui, box, names[i], focus_ == i, time_, icons[i], i == 1 ? "Coming soon" : "", i == 0 ? press : 0.0f);
+                button(ui, box, names[i], focus_ == i, time_, icons[i], i == 1
+                    ? (controls.gamepadConnected() ? "2 players  /  Drag race" : "Connect a controller") : "",
+                    i == 0 ? press : 0.0f);
             }
             panel(ui, {854, 552, 346, 78});
             ui.text(spec.name, {880, 569}, 43, white, italic);
@@ -1053,7 +1111,7 @@ void Menu::draw(UiDraw& ui, const Controls& controls) const
     } else if (screen_ == Screen::Maps) {
         ui.text("Choose a map", {69, 116}, 75, ink, italic);
         constexpr std::array descriptions{"Open practice surface", "Wide desert circuit", "Endless mountain road",
-                                          "Four-lane highway", "Suspended circuit"};
+                                          "Four-lane highway", "Suspended circuit", "Quarter-mile drag race"};
         for (int i = 0; i < count(); ++i) {
             const Course choice = courses[i];
             button(ui, option(i), courseName(choice), focus_ == i, time_,
@@ -1061,9 +1119,9 @@ void Menu::draw(UiDraw& ui, const Controls& controls) const
         }
         panel(ui, mapPreviewPanel);
         ui.mapPreview(mapPreviewPhoto, course_);
-        panel(ui, {72, 557, 456, 64});
-        icon(ui, Icon::Car, {104, 589}, uiAccentBlue);
-        ui.text(spec.name, {133, 570}, 39, white, italic);
+        panel(ui, {592, 574, 608, 64});
+        icon(ui, Icon::Car, {624, 606}, uiAccentBlue);
+        ui.text(spec.name, {653, 587}, 39, white, italic);
     } else if (screen_ == Screen::Settings) {
         drawSettings(ui, controls);
     }
@@ -1079,7 +1137,7 @@ void Menu::draw(UiDraw& ui, const Controls& controls) const
         const bool freeDrive = course_ == Course::DerelictCamp || course_ == Course::Autobahn;
         button(ui, mapCancelButton, "Cancel", !mapStartFocused_, time_, Icon::Exit, pad ? "B" : "Esc");
         const bool timed = course_ == Course::DustlineOval || course_ == Course::MmorpZone;
-        button(ui, mapStartButton, timed ? "Start time trial" : freeDrive ? "Start drive" : "Start race", mapStartFocused_,
+        button(ui, mapStartButton, course_ == Course::DragStrip ? "Start drag race" : timed ? "Start time trial" : freeDrive ? "Start drive" : "Start race", mapStartFocused_,
                time_, Icon::Play, pad ? "Press A" : "Press Enter", press, mapStartFocused_);
     }
     if (age >= 0.0f && age < 0.55f) {

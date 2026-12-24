@@ -180,6 +180,16 @@ UiDraw::UiDraw(const std::filesystem::path& assets)
     glGenTextures(1, &previews_);
     glBindTexture(GL_TEXTURE_2D, previews_);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, previewWidth, previewHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, previewPixels.get());
+    // Fill the sixth cell without recompressing the other five course photographs.
+    std::ifstream dragFile(assets / "red-mesa.jpg", std::ios::binary);
+    const std::vector<unsigned char> dragBytes((std::istreambuf_iterator<char>(dragFile)), {});
+    int w = 0, h = 0;
+    const std::unique_ptr<unsigned char, decltype(&stbi_image_free)> dragPixels(
+        dragBytes.empty() ? nullptr : stbi_load_from_memory(dragBytes.data(), static_cast<int>(dragBytes.size()),
+                                                           &w, &h, nullptr, 4), stbi_image_free);
+    if (!dragPixels || w != previewWidth / 2 || h != previewHeight / 3)
+        throw std::runtime_error("Invalid Red Mesa map preview");
+    glTexSubImage2D(GL_TEXTURE_2D, 0, w, 2*h, w, h, GL_RGBA, GL_UNSIGNED_BYTE, dragPixels.get());
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glGenVertexArrays(1, &vao_);

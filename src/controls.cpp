@@ -142,6 +142,30 @@ void Controls::load()
     gamepad_ = pad;
 }
 
+void Controls::beginLocalSession()
+{
+    localSessionRouting_ = true;
+    localWasConnected_.fill(false);
+    localMenus_ = {};
+    previousLocalMenus_ = {};
+    previousLocalValues_ = {};
+    localValues_ = {};
+    localP1Keyboard_ = secondJoystick_ < 0;
+    localP1Joystick_ = localP1Keyboard_ ? -1 : joystick_;
+    localP2Joystick_ = localP1Keyboard_ ? joystick_ : secondJoystick_;
+}
+
+void Controls::endLocalSession()
+{
+    localSessionRouting_ = false;
+    localP1Joystick_ = localP2Joystick_ = -1;
+    localWasConnected_.fill(false);
+    localMenus_ = {};
+    previousLocalMenus_ = {};
+    previousLocalValues_ = {};
+    localValues_ = {};
+}
+
 void Controls::save() const
 {
     std::ostringstream values;
@@ -167,7 +191,7 @@ float Controls::gamepadValue(int code, const GLFWgamepadstate& state) const
     if (n >= GLFW_GAMEPAD_AXIS_LEFT_TRIGGER) {
         return positive ? std::clamp((raw + 1.0f) * 0.5f, 0.0f, 1.0f) : 0.0f;
     }
-    return std::clamp(((positive ? raw : -raw) - 0.16f) / 0.84f, 0.0f, 1.0f);
+    return stickAmount(positive ? raw : -raw);
 }
 
 void Controls::poll()
@@ -175,24 +199,32 @@ void Controls::poll()
     key_ = pendingKey_;
     pendingKey_ = GLFW_KEY_UNKNOWN;
     oldPad_ = pad_;
-    if (joystick_ < 0 || !glfwGetGamepadState(joystick_, &pad_)) {
-        joystick_ = -1;
-        pad_ = {};
-        pad_.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER] = -1.0f;
-        pad_.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] = -1.0f;
-        for (int id = GLFW_JOYSTICK_1; id <= GLFW_JOYSTICK_LAST; ++id) {
-            if (glfwGetGamepadState(id, &pad_)) {
-                joystick_ = id;
-                break;
-            }
-        }
-        if (joystick_ < 0) {
-            pad_ = {};
-            pad_.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER] = -1.0f;
-            pad_.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] = -1.0f;
-            gamepadActive_ = false;
-        }
+    // Sample each connected pad once. Preserve both assignments on reconnect
+    // so the remaining driver never takes over a disconnected driver's slot.
+    std::array<GLFWgamepadstate, GLFW_JOYSTICK_LAST + 1> states{};
+    std::array<bool, GLFW_JOYSTICK_LAST + 1> connected{};
+    for (int id = GLFW_JOYSTICK_1; id <= GLFW_JOYSTICK_LAST; ++id)
+        connected[id] = glfwGetGamepadState(id, &states[id]) == GLFW_TRUE;
+    auto assign = [&](int current, int other) {
+        if (current >= 0 && connected[current]) return current;
+        for (int id = GLFW_JOYSTICK_1; id <= GLFW_JOYSTICK_LAST; ++id)
+            if (connected[id] && id != other) return id;
+        return -1;
+    };
+    if (localSessionRouting_) {
+        if (!localP1Keyboard_) localP1Joystick_ = assign(localP1Joystick_, localP2Joystick_);
+        localP2Joystick_ = assign(localP2Joystick_, localP1Joystick_);
+        joystick_ = localP1Joystick_;
+        secondJoystick_ = localP2Joystick_;
+    } else {
+        joystick_ = assign(joystick_, -1);
+        secondJoystick_ = assign(-1, joystick_);
     }
+    GLFWgamepadstate idle{};
+    idle.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER] = idle.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] = -1.0f;
+    pad_ = joystick_ >= 0 ? states[joystick_] : idle;
+    secondPad_ = secondJoystick_ >= 0 ? states[secondJoystick_] : idle;
+    if (joystick_ < 0) gamepadActive_ = false;
     if (key_ != GLFW_KEY_UNKNOWN) gamepadActive_ = false;
     for (int button = 0; joystick_ >= 0 && button <= GLFW_GAMEPAD_BUTTON_LAST; ++button) {
         if (pad_.buttons[button] && !oldPad_.buttons[button]) gamepadActive_ = true;
@@ -203,7 +235,8 @@ void Controls::poll()
 
     previousValues_ = values_;
     for (int i = 0; i < actionCount; ++i) {
-        values_[i] = down(window_, keyboard_[i]) ? 1.0f : joystick_ >= 0 ? gamepadValue(gamepad_[i], pad_) : 0.0f;
+        const bool gamepadForPlayerOne = joystick_ >= 0 && !(localMultiplayer_ && localSessionRouting_ && localP1Keyboard_);
+        values_[i] = down(window_, keyboard_[i]) ? 1.0f : gamepadForPlayerOne ? gamepadValue(gamepad_[i], pad_) : 0.0f;
     }
     // Arrow keys remain usable on the default keyboard driving layout.
     if (std::equal(keyboard_.begin(), keyboard_.begin() + index(Action::Clutch), defaultKeys.begin())) {
@@ -214,7 +247,8 @@ void Controls::poll()
     }
 
     MenuInput held;
-    const auto button = [&](int code) { return joystick_ >= 0 && pad_.buttons[code] == GLFW_PRESS; };
+    const bool gamepadForMenu = joystick_ >= 0 && !(localMultiplayer_ && localSessionRouting_ && localP1Keyboard_);
+    const auto button = [&](int code) { return gamepadForMenu && pad_.buttons[code] == GLFW_PRESS; };
     const float x = pad_.axes[GLFW_GAMEPAD_AXIS_LEFT_X], y = pad_.axes[GLFW_GAMEPAD_AXIS_LEFT_Y];
     held.up = down(window_, GLFW_KEY_UP) || button(GLFW_GAMEPAD_BUTTON_DPAD_UP) || y < -0.57f;
     held.down = down(window_, GLFW_KEY_DOWN) || button(GLFW_GAMEPAD_BUTTON_DPAD_DOWN) || y > 0.57f;
@@ -222,7 +256,7 @@ void Controls::poll()
     held.right = down(window_, GLFW_KEY_RIGHT) || button(GLFW_GAMEPAD_BUTTON_DPAD_RIGHT) || x > 0.57f;
     held.confirm = down(window_, GLFW_KEY_ENTER) || button(GLFW_GAMEPAD_BUTTON_A);
     held.back = down(window_, GLFW_KEY_ESCAPE) || button(GLFW_GAMEPAD_BUTTON_B);
-    held.reset = down(window_, GLFW_KEY_DELETE) || button(GLFW_GAMEPAD_BUTTON_X);
+    held.reset = down(window_, GLFW_KEY_DELETE);
     held.click = glfwGetMouseButton(window_, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
     double mx = 0.0, my = 0.0;
     glfwGetCursorPos(window_, &mx, &my);
@@ -237,6 +271,55 @@ void Controls::poll()
     menu_.horizontalHeld = static_cast<int>(held.right) - static_cast<int>(held.left);
     menu_.mouseHeld = held.click;
     previousMenu_ = held;
+
+    if (localSessionRouting_) {
+        for (int player = 0; player < 2; ++player) {
+            const bool keyboardPlayer = player == 0 && localP1Keyboard_;
+            const bool connected = keyboardPlayer || (player == 0 ? localP1Joystick_ : localP2Joystick_) >= 0;
+            if (!connected) {
+                localMenus_[player] = {};
+                localValues_[player].fill(0.0f);
+                previousLocalMenus_[player] = {};
+                previousLocalValues_[player].fill(0.0f);
+                localWasConnected_[player] = false;
+                continue;
+            }
+            const GLFWgamepadstate& state = player == 0 ? pad_ : secondPad_;
+            const auto padButton = [&](int code) { return !keyboardPlayer && state.buttons[code] == GLFW_PRESS; };
+            const auto keyDown = [&](int key) { return keyboardPlayer && down(window_, key); };
+            MenuInput localHeld;
+            const float x = keyboardPlayer ? 0.0f : state.axes[GLFW_GAMEPAD_AXIS_LEFT_X];
+            const float y = keyboardPlayer ? 0.0f : state.axes[GLFW_GAMEPAD_AXIS_LEFT_Y];
+            localHeld.up = keyDown(GLFW_KEY_UP) || padButton(GLFW_GAMEPAD_BUTTON_DPAD_UP) || y < -0.57f;
+            localHeld.down = keyDown(GLFW_KEY_DOWN) || padButton(GLFW_GAMEPAD_BUTTON_DPAD_DOWN) || y > 0.57f;
+            localHeld.left = keyDown(GLFW_KEY_LEFT) || padButton(GLFW_GAMEPAD_BUTTON_DPAD_LEFT) || x < -0.57f;
+            localHeld.right = keyDown(GLFW_KEY_RIGHT) || padButton(GLFW_GAMEPAD_BUTTON_DPAD_RIGHT) || x > 0.57f;
+            localHeld.confirm = keyDown(GLFW_KEY_ENTER) || padButton(GLFW_GAMEPAD_BUTTON_A);
+            localHeld.back = keyDown(GLFW_KEY_ESCAPE) || padButton(GLFW_GAMEPAD_BUTTON_B);
+            if (!localWasConnected_[player]) previousLocalMenus_[player] = localHeld;
+            const auto& previous = previousLocalMenus_[player];
+            localMenus_[player] = {localHeld.up && !previous.up, localHeld.down && !previous.down,
+                localHeld.left && !previous.left, localHeld.right && !previous.right,
+                localHeld.confirm && !previous.confirm, localHeld.back && !previous.back,
+                false, false, false, {0.0f, 0.0f}};
+            localMenus_[player].horizontalHeld = static_cast<int>(localHeld.right) - static_cast<int>(localHeld.left);
+            previousLocalMenus_[player] = localHeld;
+            previousLocalValues_[player] = localWasConnected_[player] ? localValues_[player] : std::array<float, actionCount>{};
+            for (int i = 0; i < actionCount; ++i) {
+                localValues_[player][i] = keyboardPlayer ? (down(window_, keyboard_[i]) ? 1.0f : 0.0f)
+                    : gamepadValue(gamepad_[i], state);
+            }
+            if (!localWasConnected_[player]) previousLocalValues_[player] = localValues_[player];
+            localWasConnected_[player] = true;
+        }
+    }
+}
+
+bool Controls::localPressed(int player, Action action) const
+{
+    const int p = player == 0 ? 0 : 1;
+    const int i = index(action);
+    return localSessionRouting_ && localValues_[p][i] > 0.55f && previousLocalValues_[p][i] <= 0.55f;
 }
 
 DriveInput Controls::drive() const
@@ -248,6 +331,41 @@ DriveInput Controls::drive() const
             values_[index(Action::Left)] - values_[index(Action::Right)],
             values_[index(Action::Brake)] > 0.5f, values_[index(Action::Handbrake)] > 0.5f,
             values_[index(Action::Clutch)] > 0.5f, launch};
+}
+
+DriveInput Controls::keyboardDrive() const
+{
+    const auto value = [&](Action action) { return down(window_, keyboard_[index(action)]) ? 1.0f : 0.0f; };
+    const float accelerate = value(Action::Accelerate) || down(window_, GLFW_KEY_UP) ? 1.0f : 0.0f;
+    const float reverse = value(Action::Reverse) || down(window_, GLFW_KEY_DOWN) ? 1.0f : 0.0f;
+    const bool launch = accelerate > 0.5f && reverse > 0.5f;
+    return {launch ? accelerate : accelerate - reverse,
+            (value(Action::Left) || down(window_, GLFW_KEY_LEFT) ? 1.0f : 0.0f) -
+            (value(Action::Right) || down(window_, GLFW_KEY_RIGHT) ? 1.0f : 0.0f),
+            value(Action::Brake) > 0.5f, value(Action::Handbrake) > 0.5f,
+            value(Action::Clutch) > 0.5f, launch};
+}
+
+DriveInput Controls::firstGamepadDrive() const
+{
+    const auto value = [&](Action action) { return joystick_ >= 0 ? gamepadValue(gamepad_[index(action)], pad_) : 0.0f; };
+    const float accelerate = value(Action::Accelerate), reverse = value(Action::Reverse);
+    const bool launch = accelerate > 0.5f && reverse > 0.5f;
+    return {launch ? accelerate : accelerate - reverse, value(Action::Left) - value(Action::Right),
+            value(Action::Brake) > 0.5f, value(Action::Handbrake) > 0.5f, value(Action::Clutch) > 0.5f, launch};
+}
+
+DriveInput Controls::secondDrive() const
+{
+    const bool connected = localSessionRouting_ ? localP2Joystick_ >= 0 : secondJoystick_ >= 0 || joystick_ >= 0;
+    const GLFWgamepadstate& state = secondJoystick_ >= 0 ? secondPad_ : pad_;
+    const auto value = [&](Action action) { return connected ? gamepadValue(gamepad_[index(action)], state) : 0.0f; };
+    const float accelerate = value(Action::Accelerate);
+    const float reverse = value(Action::Reverse);
+    const bool launch = accelerate > 0.5f && reverse > 0.5f;
+    return {launch ? accelerate : accelerate - reverse,
+            value(Action::Left) - value(Action::Right), value(Action::Brake) > 0.5f,
+            value(Action::Handbrake) > 0.5f, value(Action::Clutch) > 0.5f, launch};
 }
 
 void Controls::setMouseLook(bool enabled)

@@ -1,5 +1,6 @@
 # RacingGame
 
+- Before working on the Wii U version, read [wiiu/CHANNEL_NOTES.md](wiiu/CHANNEL_NOTES.md) for the hardware-tested configuration, past failures, and release checks.
 - Native C++17 racing game built with CMake, GLFW, and OpenGL. `src/car.cpp` loads Blender GLBs, `src/driving.cpp` simulates the cars, and `src/renderer.cpp` draws them.
 - Build with `cmake --build build --config Release` and test with `ctest --test-dir build -C Release --output-on-failure`. Use the CMake bundled with Visual Studio 2026 for the existing Visual Studio 18 build directory.
 - Blender source is `C:/Programming/CarGame/cars.blend`. Keep the original SlimRider export at `assets/cars.glb` as a fallback. Install the combined export at `assets/gale.glb`. Choose the car, customize it in the garage, then pick a map under **Play**.

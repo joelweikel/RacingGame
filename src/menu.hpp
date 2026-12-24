@@ -1,10 +1,11 @@
 #pragma once
 
 #include "controls.hpp"
+#include "local_garage.hpp"
 #include "renderer.hpp"
 #include "ui_draw.hpp"
 
-enum class Screen { Splash, Main, Cars, Maps, Settings, Drive, Pause, Garage };
+enum class Screen { Splash, Main, Cars, Maps, Settings, Drive, Pause, Garage, LocalGarage };
 
 std::string_view courseName(Course course);
 
@@ -15,7 +16,8 @@ public:
     void draw(UiDraw& ui, const Controls& controls) const;
     SceneView scene(const UiDraw& ui, int width, int height) const;
     CarModel displayedCar() const;
-    CarModel playerCar() const { return selectedCar_; }
+    CarModel playerCar() const { return multiplayer_ ? local.players[0].model : selectedCar_; }
+    LocalGarage local;
     const CarSetup& setup(CarModel model) const { return setups_[static_cast<std::size_t>(model)]; }
     const ChaseCamera& garageCamera() const { return garageCamera_; }
     const GraphicsSettings& graphics() const { return graphics_; }
@@ -23,6 +25,8 @@ public:
     Course course() const { return course_; }
     Screen screen() const { return screen_; }
     bool takeRaceStart();
+    bool multiplayer() const { return multiplayer_; }
+    void drawLocalRace(UiDraw&, const Controls&, const LocalSession&) const;
     float time() const { return time_; }
 
 private:
@@ -43,7 +47,7 @@ private:
     CarModel selectedCar_;
     Course course_ = Course::TestGrid;
     std::vector<CarModel> cars_;
-    bool controllerBindings_ = true, startingRace_ = false;
+    bool controllerBindings_ = true, startingRace_ = false, multiplayer_ = false;
     bool mapStartOpen_ = false, mapStartFocused_ = true;
     int focus_ = 0, capture_ = -1;
     float time_ = 0.0f, entered_ = 0.0f, rippleAt_ = -10.0f, cancelHeld_ = 0.0f;

@@ -37,8 +37,21 @@ class Controls {
 public:
     explicit Controls(GLFWwindow* window);
     void poll();
+    void setLocalMultiplayer(bool enabled) { localMultiplayer_ = enabled; }
+    void beginLocalSession();
+    void endLocalSession();
+    bool localP1UsesKeyboard() const { return localP1Keyboard_; }
+    bool localP1Connected() const { return localP1Keyboard_ || localP1Joystick_ >= 0; }
+    bool localP2Connected() const { return localP2Joystick_ >= 0; }
     const MenuInput& menu() const { return menu_; }
+    const MenuInput& localMenu(int player) const { return localMenus_[player == 0 ? 0 : 1]; }
+    bool localPressed(int player, Action action) const;
     DriveInput drive() const;
+    DriveInput keyboardDrive() const;
+    DriveInput firstGamepadDrive() const;
+    DriveInput secondDrive() const;
+    bool secondGamepadConnected() const { return secondJoystick_ >= 0; }
+    bool gamepadConnected() const { return joystick_ >= 0; }
     glm::vec2 look() const;
     bool justPressed(Action action) const;
     bool usingGamepad() const { return gamepadActive_; }
@@ -57,9 +70,16 @@ private:
     GLFWwindow* window_;
     GLFWgamepadstate pad_{}, oldPad_{};
     int joystick_ = -1;
+    int secondJoystick_ = -1;
+    int localP1Joystick_ = -1, localP2Joystick_ = -1;
+    GLFWgamepadstate secondPad_{};
     int pendingKey_ = GLFW_KEY_UNKNOWN, key_ = GLFW_KEY_UNKNOWN;
     std::array<int, actionCount> keyboard_{}, gamepad_{};
     std::array<float, actionCount> values_{}, previousValues_{};
     MenuInput menu_, previousMenu_;
-    bool gamepadActive_ = false, mouseLook_ = false;
+    std::array<MenuInput, 2> localMenus_{}, previousLocalMenus_{};
+    std::array<std::array<float, actionCount>, 2> localValues_{}, previousLocalValues_{};
+    bool gamepadActive_ = false, mouseLook_ = false, localMultiplayer_ = false;
+    bool localSessionRouting_ = false, localP1Keyboard_ = true;
+    std::array<bool, 2> localWasConnected_{};
 };
