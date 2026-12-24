@@ -26,6 +26,18 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 namespace {
+std::shared_ptr<const MeshPart::Image> decodeTexture(const unsigned char* storage,int length)
+{
+    auto decoded = std::make_shared<MeshPart::Image>();
+    const std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(
+        stbi_load_from_memory(storage, length, &decoded->width, &decoded->height, nullptr, 4),
+        stbi_image_free);
+    if (!pixels) throw std::runtime_error("Could not decode the scenery base color texture");
+    const auto count = static_cast<std::size_t>(decoded->width) * decoded->height * 4;
+    decoded->rgba.assign(pixels.get(), pixels.get() + count);
+    return decoded;
+}
+
 
 struct GltfFile {
     explicit GltfFile(const std::filesystem::path& path)
@@ -266,14 +278,8 @@ void readSceneryMaterial(MeshPart& part, const cgltf_primitive& primitive, Decod
         part.baseColor = cached->second;
         return;
     }
-    auto decoded = std::make_shared<MeshPart::Image>();
     const auto* storage = static_cast<const unsigned char*>(buffer->buffer->data) + buffer->offset;
-    const std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(
-        stbi_load_from_memory(storage, static_cast<int>(buffer->size), &decoded->width, &decoded->height, nullptr, 4),
-        stbi_image_free);
-    if (!pixels) throw std::runtime_error("Could not decode the scenery base color texture");
-    const auto count = static_cast<std::size_t>(decoded->width) * decoded->height * 4;
-    decoded->rgba.assign(pixels.get(), pixels.get() + count);
+    auto decoded = decodeTexture(storage,static_cast<int>(buffer->size));
     part.baseColor = decoded;
     images.emplace_back(image, std::move(decoded));
 }
@@ -585,6 +591,14 @@ CarAsset readCar(const cgltf_data& data, CarModel model)
 }
 
 } // namespace
+
+std::shared_ptr<const MeshPart::Image> loadTrackPoster(const std::filesystem::path& path)
+{
+    std::ifstream file(path,std::ios::binary);
+    if (!file) throw std::runtime_error("Missing track poster: "+path.string());
+    const std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(file)),{});
+    return decodeTexture(bytes.data(),static_cast<int>(bytes.size()));
+}
 
 CarAsset loadCar(const std::filesystem::path& path, CarModel model)
 {

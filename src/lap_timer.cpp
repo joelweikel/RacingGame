@@ -1,4 +1,5 @@
 #include "lap_timer.hpp"
+#include "dustline.hpp"
 #include "mmorp_zone.hpp"
 
 #include <optional>
@@ -18,7 +19,7 @@ std::vector<LapGate> ovalGates()
     std::vector<LapGate> gates;
     gates.reserve(count);
     for (int i = 0; i < count; ++i) {
-        const float s = std::fmod(l + 12.0f + i * length / count, length);
+        const float s = std::fmod(l + dustline::start + i * length / count, length);
         glm::vec2 point, forward;
         if (s < straight) {
             point = {s - l, 0};

@@ -1,5 +1,6 @@
 #include "chase_camera.hpp"
 #include "lap_timer.hpp"
+#include "track_flags.hpp"
 #include "tire_simulation.hpp"
 #include "camp.hpp"
 #include "mmorp_zone.hpp"
@@ -145,7 +146,7 @@ struct MapChoice { Course course; const char* name; };
 constexpr MapChoice maps[] = {
     {Course::DustlineOval,"Dustline Oval"}, {Course::DerelictCamp,"Derelict Camp"},
     {Course::Autobahn,"Autobahn"}, {Course::MmorpZone,"MMORP Zone"},
-    {Course::DragStrip,"Red Mesa Dragway"}, {Course::TestGrid,"Test Grid"}
+    {Course::DragStrip,"Orange Autos Test Track"}, {Course::TestGrid,"Test Grid"}
 };
 
 #include "garage.hpp"
@@ -309,6 +310,7 @@ struct Race {
         for(int i=0;i<(local.active?2:1);++i) {
             const auto& pad=i?second:input;
             auto& state=local.active?local.players[i]:car;
+            if(course()==Course::DragStrip && (local.active?local.lanes[i]:drag).done()) continue;
             const auto model=i?asset2.model:asset.model;
             if(pad.pressed&VPAD_BUTTON_STICK_R) cycleDriveMode(model,state);
             if(!paused && !isTurbine(model,state.setup.engine) && !electricOnly(model,state)) {
@@ -424,7 +426,7 @@ struct Race {
             }
             if (recovery.falling()) timer.recovered();
         } else if (course()==Course::DustlineOval &&
-                  (std::abs(car.position.x)>81 || std::abs(car.position.z-ovalTurnRadius)>38)) {
+                  glm::length(glm::vec2(car.position.x,car.position.z-ovalTurnRadius))>174.f) {
             reset(index);
         } else if (course()==Course::TestGrid) {
             auto unwrapped=car.position;
@@ -526,10 +528,12 @@ struct Display {
         bool map=race.ovalView() && !dash;
         overlay.clear();
         UiDraw ui(overlay);
-        if(dash) {
+        if(dash && race.local.active && race.local.winner()>=0) {
+            localUi::results(ui,race.localGarage,race.local,race.devices);
+        } else if(dash) {
             Cluster(ui,race).draw();
             if(race.local.active) {
-                centerText(ui,"RED MESA    /    PLAYER 1",640,24,23,snow,bold);
+                centerText(ui,"ORANGE AUTOS TEST TRACK    /    PLAYER 1",640,24,23,snow,bold);
             } else if(race.course()==Course::DragStrip) dragOverlay(ui,race.drag,22);
         }
         else if(race.duelSetup) {
@@ -537,7 +541,7 @@ struct Display {
         } else if(race.duelMap) {
             ui.rounded({286,391,708,218},18,navy);
             centerText(ui,"MULTIPLAYER    /    CHOOSE A MAP",640,416,23,ice);
-            centerText(ui,"Red Mesa Dragway",640,458,55,snow,bold);
+            centerText(ui,"Orange Autos Test Track",640,458,55,snow,bold);
             centerText(ui,race.bothConnected()?"A   Start race       B   Back to garage":"Reconnect controller",640,544,24,snow);
         } else if(race.inMenu()) menuOverlay(ui,race.garage);
         else if(race.local.active && !race.paused) {

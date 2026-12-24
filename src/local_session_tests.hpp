@@ -52,10 +52,41 @@ inline bool runLocalSessionTests(const CarAsset& asset, std::string& error)
                    session.players[1].position.z==4, "Local race reset failed")) return false;
         for (int i=0;i<180;++i) session.step({stage,stage},cars,dt);
         if (!check(session.signal()==4, "Shared tree failed to turn green")) return false;
-        for (int i=0;i<4800 && session.lanes[0].phase!=DragRace::Phase::Finished;++i)
+        for (int i=0;i<4800 && session.lanes[0].phase!=DragRace::Phase::Finished;++i) {
             session.step({i<delay ? stage : gas,gas},cars,dt);
+            if (!check(session.lanes[0].done() || session.winner()<0,"Results opened before second finish")) return false;
+        }
         if (!check(session.winner()==(delay?1:2) && session.lanes[1].phase==DragRace::Phase::Finished &&
                    session.lanes[0].phase==DragRace::Phase::Finished, "Finish order or trailing lane time failed")) return false;
     }
+    const auto finish=session.lanes[0];
+    if (!check(finish.eighthMile>0 && finish.eighthMile<finish.elapsedTime &&
+               (finish.trapMph<60 || (finish.zeroToSixty>0 && finish.zeroToSixty<finish.elapsedTime)),
+               "Missing acceleration or eighth-mile time")) return false;
+    const DriveInput steer{1,1};
+    for (int i=0;i<1800;++i) session.step({steer,gas},cars,dt);
+    if (!check(glm::length(session.players[0].velocity)==0 && glm::length(session.players[1].velocity)==0 &&
+               session.players[0].position.x<808 && std::abs(session.players[0].steering)<.01f &&
+               session.lanes[0].trapMph==finish.trapMph && session.lanes[0].total()==finish.total(),
+               "Runoff braking or frozen finish stats failed")) return false;
+
+    session.reset(garage.setups());
+    session.treeStarted=true;
+    for (auto& lane : session.lanes) lane.phase=DragRace::Phase::Racing;
+    session.players[0].position={50,0,-.6f};
+    session.players[1].position={50,0,.6f};
+    session.players[0].velocity={20,0,5};
+    session.players[1].velocity={20,0,-5};
+    session.step({gas,gas},cars,dt);
+    if (!check(session.players[0].velocity.z<0 && session.players[1].velocity.z>0 &&
+               session.players[1].position.z-session.players[0].position.z>1.3f,
+               "Drag car contact did not separate the cars")) return false;
+    session.players[0].position={80,0,2};
+    session.step({gas,gas},cars,dt);
+    if (!check(!session.lanes[0].done() && session.players[0].position.z>1.5f,
+               "Multiplayer centerline blocked or fouled a driver")) return false;
+    session.raceElapsed=61.5f;
+    session.step({gas,gas},cars,dt);
+    if (!check(session.winner()==3 && session.lanes[0].timedOut, "Unfinished race did not time out")) return false;
     return true;
 }

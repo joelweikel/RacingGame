@@ -24,7 +24,7 @@ constexpr SceneryQuality low{1, 0.0f, 125.0f, 10.0f, 320.0f, 740.0f,
 constexpr SceneryQuality medium{0, 245.0f, 85.0f, 6.0f, 610.0f, 1060.0f,
     {21.0f, 48.0f, 105.0f, 160.0f}, 9.0f, 29, 0.42f, 22, 3072, 82.0f, 0.0f};
 constexpr SceneryQuality high{0, 165.0f, 55.0f, 3.0f, 1170.0f, 1590.0f,
-    {30.0f, 65.0f, 153.0f, 315.0f}, 15.0f, 35, 0.50f, 28, 4096, 41.0f, 195.0f};
+    {30.0f, 65.0f, 153.0f, 315.0f}, 15.0f, 35, 0.50f, 28, 4096, 41.0f, 195.0f, true};
 
 #if defined(_WIN32)
 constexpr std::uint64_t gib = 1024ull * 1024ull * 1024ull;

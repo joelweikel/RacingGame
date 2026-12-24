@@ -30,7 +30,7 @@ cbuffer View : register(b0) {
     float4 oval;
     float4 autobahn;
     float4 autobahnOrigin;
-    float4 zone; // road length, half-width, animation time
+    float4 zone; // road length, half-width, animation time, ghost coverage
     uint4 frame; // width, height, random seed, history mode
     uint4 mode;  // course, studio, current guide bank, samples per pixel
 };
@@ -96,14 +96,14 @@ float4 TextureColor(Instance item, float2 uv) {
     return image.SampleLevel(linearWrap, uv, 0);
 }
 
-bool Intersect(float3 origin, float3 direction, float distance, bool shadow, out Hit hit) {
+bool Intersect(float3 origin, float3 direction, float distance, bool shadow, out Hit hit, uint instanceMask = 1) {
     RayDesc ray;
     ray.Origin = origin;
     ray.Direction = direction;
     ray.TMin = 0.001;
     ray.TMax = max(0.001, distance);
     RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> query;
-    query.TraceRayInline(scene, shadow ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : RAY_FLAG_NONE, 0xff, ray);
+    query.TraceRayInline(scene, shadow ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : RAY_FLAG_NONE, instanceMask, ray);
     while (query.Proceed()) {
         if (query.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
         Instance item = instances[query.CandidateInstanceID()];
@@ -264,6 +264,18 @@ float3 EmittedLight(Instance item, Hit hit, float3 view) {
     return face * (ZoneAlbedo(uv, aa) * 0.65 + tint * (0.65 * lane + (1.50 + 0.90 * pulse) * edge));
 }
 
+#define vec2 float2
+#define vec3 float3
+#define fract frac
+#define mix lerp
+#define atan atan2
+#include "track_surface.glsl"
+#undef atan
+#undef mix
+#undef fract
+#undef vec3
+#undef vec2
+
 float3 Albedo(Instance item, float3 position, float2 uv, float distance) {
     float3 color = item.color.rgb * TextureColor(item, uv).rgb;
     float aa = max(0.025, distance * 0.0014);
@@ -275,22 +287,9 @@ float3 Albedo(Instance item, float3 position, float2 uv, float distance) {
         float patches = sin(p.x * 17 - p.y * 21) * sin(p.x * 11 + p.y * 15);
         return color * (1 + 0.055 * grain + 0.095 * patches);
     }
+    if (item.geometry.w == 5 && oval.w>0) return trackStone(color,position);
     if (item.geometry.w != 1) return color;
-    if (mode.x == 1) {
-        float2 p = position.xz - float2(0, oval.y);
-        float2 turn = float2(max(abs(p.x) - oval.x, 0), p.y);
-        float edge = abs(length(turn) - oval.y);
-        float curb = 1 - smoothstep(0.38, 0.38 + aa, abs(edge - 5.2));
-        float paved = 1 - smoothstep(oval.z - 0.2 - aa, oval.z + 0.2 + aa, edge);
-        float sand = 0.5 + 0.25 * sin(p.x * 0.91 + p.y * 0.35) * cos(p.y * 0.83 - p.x * 0.21);
-        color = lerp(lerp(float3(0.41, 0.25, 0.15), float3(0.52, 0.34, 0.21), sand),
-                     float3(0.083, 0.097, 0.116), paved);
-        float stripe = abs(p.x) < oval.x ? p.x : atan2(turn.y, turn.x) * oval.y;
-        color = lerp(color, lerp(float3(0.87, 0.78, 0.60), float3(0.50, 0.12, 0.08),
-                                step(0.5, frac(stripe * 0.56))), curb);
-        float start = (1 - smoothstep(0.30, 0.30 + aa, abs(p.x - 12))) * paved;
-        return lerp(color, lerp(0.22, 0.78, frac((floor(p.x * 5) + floor(p.y * 3)) * 0.5) * 2), start);
-    }
+    if (mode.x == 1) return ovalMaterial(position.xz,oval.xyz,distance,aa,oval.w>0);
     float2 lines = abs(frac(position.xz / 2.5 + 0.5) - 0.5);
     float grid = (1 - smoothstep(0, aa * 0.45, min(lines.x, lines.y))) * (1 - smoothstep(12, 55, distance));
     return lerp(color, float3(0.15, 0.19, 0.205), grid * 0.68);
@@ -510,7 +509,11 @@ void Trace(uint3 dispatch : SV_DispatchThreadID) {
     float3 origin = eyeDistance.xyz;
     float3 direction = normalize(farPoint.xyz / farPoint.w - origin);
     Hit hit;
-    if (!Intersect(origin, direction, eyeDistance.w, false, hit)) {
+    // Match raster depth coverage. Skip the fading car for shadows and indirect rays.
+    uint rank = ((pixel.x ^ pixel.y) & 1) * 8 + (pixel.y & 1) * 4
+              + ((pixel.x ^ pixel.y) & 2) + ((pixel.y & 2) >> 1);
+    uint primaryMask = rank + 0.5 < zone.w * 16 ? 3 : 1;
+    if (!Intersect(origin, direction, eyeDistance.w, false, hit, primaryMask)) {
         samples[pixel] = guides[pixel] = motion[pixel] = 0;
         return;
     }
@@ -541,7 +544,7 @@ void Trace(uint3 dispatch : SV_DispatchThreadID) {
     }
     color /= mode.w;
     if (!mode.y && mode.x != 2) {
-        color = lerp(Environment(direction), color, exp(-hit.t * (mode.x == Autobahn ? 0.0033 : 0.014)));
+        color = lerp(Environment(direction), color, exp(-hit.t * (mode.x == 1 ? 0.0017 : mode.x == Autobahn ? 0.0033 : 0.014)));
     }
     samples[pixel] = float4(color, item.mask.w);
 }

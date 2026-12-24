@@ -689,7 +689,7 @@ void PostProcess::drawFullscreen() const
 }
 
 void PostProcess::present(const glm::vec3& sunScreen, float speedEffect, const glm::vec3& ripple, bool menu, bool bloom,
-                          const glm::vec4& jetScreen)
+                          const glm::vec4& jetScreen, int outputY)
 {
     glDisable(GL_DEPTH_TEST);
     glBindVertexArray(array_);
@@ -716,7 +716,7 @@ void PostProcess::present(const glm::vec3& sunScreen, float speedEffect, const g
     }
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glViewport(0, 0, outputWidth_, outputHeight_);
+    glViewport(0, outputY, outputWidth_, outputHeight_);
     glUseProgram(presentProgram_);
     bindTexture(GL_TEXTURE0, scene_);
     bindTexture(GL_TEXTURE1, glow_[0]);

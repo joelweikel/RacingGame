@@ -4,8 +4,10 @@
 #include "hud.hpp"
 #include "menu.hpp"
 #include "drag_race.hpp"
+#include "track_flags.hpp"
 #include "local_session.hpp"
 #include "local_ui.hpp"
+#include "local_trial.hpp"
 #include "local_session_tests.hpp"
 #include "mmorp_zone.hpp"
 #ifdef RACING_DXR
@@ -33,6 +35,24 @@
 namespace {
 
 constexpr float fixedStep = 1.0f / 120.0f;
+
+void renderTrials(SceneView view, Renderer& first, Renderer& second, const CarAsset& asset,
+                  TireEffects& effects, TireEffects& other, const std::array<LocalTrial,2>& trial,
+                  int width, int height, bool night)
+{
+    const auto& players = view.localSession->players;
+    const auto& secondAsset = *view.secondAsset;
+    view.splitDriver = 0;
+    view.outputY = height/2;
+    first.render(asset,players[0],trial[0].camera,effects,width,height-height/2,night,view);
+    view.splitDriver = 1;
+    view.outputY = 0;
+    view.secondAsset = &asset;
+    view.secondRenderer = &first;
+    view.secondEffects = &effects;
+    second.render(secondAsset,players[1],trial[1].camera,other,width,std::max(1,height/2),night,view);
+    glViewport(0,0,width,height);
+}
 
 struct TitleDrift {
     CarState car;
@@ -122,6 +142,28 @@ void smokeTestDrag(const CarAsset& asset, Renderer& renderer, TireEffects& effec
         glReadPixels(0, 0, 640, 360, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
         return pixels;
     };
+    // Test the pennants along both straights and around both turns.
+    for (float time : {0.f,.39f,1.2f}) {
+        int panel=0;
+        glm::vec3 pole{};
+        trackFlags(Course::DustlineOval,time,[&](auto a,auto b,auto,auto,unsigned) {
+            if (panel%10==0) pole=a;
+            if (++panel%10==0 && (b.x<=pole.x || b.z<=pole.z))
+                throw std::runtime_error("Dustline pennant points against the wind");
+        });
+    }
+    // With the camera and car parked, only the fabric and its shadows move.
+    for (const auto course : {Course::DustlineOval,Course::DragStrip}) {
+        scene.course=course;
+        scene.time=0;
+        const auto first=tree(0);
+        scene.time=.39f;
+        const auto next=tree(0);
+        int motion=0;
+        for (std::size_t i=0; i<first.size(); i+=4)
+            if (std::abs(int(first[i])-int(next[i]))>12) ++motion;
+        if (motion<12) throw std::runtime_error("Track flags did not animate");
+    }
     const auto red = tree(5);
     const auto green = tree(4);
     int changed = 0;
@@ -151,6 +193,28 @@ void smokeTestDrag(const CarAsset& asset, Renderer& renderer, TireEffects& effec
     state.position.z = .9f;
     race.step(state, asset, stage, fixedStep);
     if (!race.leftLane || race.signal()!=5) throw std::runtime_error("Crossing the centerline should foul");
+}
+
+void smokeTestOvalWalls(const CarAsset& asset)
+{
+    const auto run = [&](float x,float z,float heading) {
+        CarState car;
+        car.position = {x,0,z};
+        car.heading = heading;
+        car.velocity = forward(heading)*105.f;
+        for (int i=0;i<18;++i) drive(car,asset,{},fixedStep,nullptr,Course::DustlineOval);
+        return car;
+    };
+    constexpr float halfPi = 1.57079633f;
+    if (run(0,0,halfPi).position.z<=-9 || run(0,0,-halfPi).position.z>=10 ||
+        run(0,-17,-halfPi).position.z>=-9 || run(72,26,0).position.x>=81 ||
+        run(0,-7,0).position.x>=12)
+        throw std::runtime_error("Dustline barrier or bridge collision failed");
+    for (float x : {-30.f,30.f}) {
+        if (run(x,0,halfPi).position.z>=-10 || run(x,52,-halfPi).position.z<=62 ||
+            run(x,-15,-halfPi).position.z<=-8 || run(x,67,halfPi).position.z>=60)
+            throw std::runtime_error("Dustline sand exit blocked");
+    }
 }
 
 void smokeTestRoadGrip(const CarAsset& asset)
@@ -901,6 +965,12 @@ void smokeTestDriveModes(const CarAsset& asset)
 
 void smokeTestMaelstrom(const CarAsset& asset, Renderer& renderer, TireEffects& effects)
 {
+    for (bool zone : {false,true}) {
+        CarState parked;
+        const auto camera = chaseView({},parked,asset.model,nullptr,zone);
+        if (std::abs(camera.eye.z) > .001f || std::abs(camera.target.z) > .001f)
+            throw std::runtime_error("Maelstrom chase camera is off center");
+    }
     if (asset.gasolineExhaust.empty() || asset.gasolineExhaust.front().direction.y < 0.25f ||
         asset.wheel.size() < 6 || std::lround(peakHorsepower(engineSpec(asset.model))) != 2009 ||
         std::lround(peakHorsepower(engineSpec(asset.model, EngineChoice::MorrisMinor))) != 67) {
@@ -1453,7 +1523,65 @@ void smokeTestPathTracing(const CarAsset& asset, const std::filesystem::path& as
         frameChange(nextPreview, repainted) < 10000) {
         throw std::runtime_error("DXR preview did not converge or refresh after repainting");
     }
-    std::cout << "DXR framebuffer, MMORP Zone clouds, motion, resize, day/night and progressive garage checks passed.\n";
+    const auto maelstrom = loadGameCar(assets,CarModel::Maelstrom);
+    Renderer opponent(maelstrom,assets);
+    TireEffects other;
+    for (const auto course : {Course::DustlineOval,Course::MmorpZone}) {
+        const bool same = course == Course::DustlineOval;
+        auto& second = same ? renderer : opponent;
+        LocalSession pair;
+        pair.active = true;
+        SceneView split;
+        split.course = course;
+        split.localSession = &pair;
+        split.secondAsset = same ? &asset : &maelstrom;
+        split.secondRenderer = &second;
+        split.secondEffects = &other;
+        split.zoneCharacters = &characters;
+        std::array<LocalTrial,2> trials{};
+        for (int p=0; p<2; ++p) {
+            trials[p].spawn(pair.players[p],p?*split.secondAsset:asset,course,p);
+            pair.players[p].setup.paint = p ? glm::ivec3(250,60,20) : glm::ivec3(20,110,255);
+        }
+        const auto splitCapture = [&](bool rt) {
+            settings.pathTracing = rt;
+            renderer.setGraphics(settings);
+            second.setGraphics(settings);
+            renderTrials(split,renderer,second,asset,effects,other,trials,1280,720,!same);
+            if (renderer.pathTracingActive()!=rt || second.pathTracingActive()!=rt || glGetError()!=GL_NO_ERROR)
+                throw std::runtime_error("Split-screen DXR mode failed");
+            std::vector<unsigned char> pixels(1280*720*4);
+            glReadPixels(0,0,1280,720,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+            return pixels;
+        };
+        const auto raster = splitCapture(false);
+        const auto traced = splitCapture(true);
+        for (int p=0;p<2;++p) {
+            int changed = 0;
+            for (int i=p*1280*360*4; i<(p+1)*1280*360*4; i+=4)
+                if (std::abs(int(raster[i])-int(traced[i]))>8) ++changed;
+            if (changed<1000) throw std::runtime_error("Missing DXR output in split screen");
+        }
+        pair.players[1].position = pair.players[0].position - forward(pair.players[0].heading)*1.8f;
+        splitCapture(true);
+        const auto overlap = splitCapture(true);
+        const auto rasterOverlap = splitCapture(false);
+        // Repainting the overlapping car must still affect the following camera's view.
+        if (same) {
+            pair.players[1].setup.paint = {35,255,80};
+            const auto repaintRaster = splitCapture(false);
+            const auto repaintTraced = splitCapture(true);
+            const auto visible = [](const auto& before, const auto& after) {
+                int changed = 0;
+                for (int i=1280*360*4; i<1280*720*4; i+=4)
+                    if (int(after[i+1])-int(before[i+1])>20 && int(before[i])-int(after[i])>20) ++changed;
+                return changed > 50;
+            };
+            if (!visible(rasterOverlap,repaintRaster) || !visible(overlap,repaintTraced))
+                throw std::runtime_error("Overlapping opponent disappeared from the chase view");
+        }
+    }
+    std::cout << "DXR split screen, framebuffer, MMORP Zone clouds, motion, resize, day/night and progressive garage checks passed.\n";
 
     for (const auto size : {glm::ivec2{1920, 1080}, glm::ivec2{2560, 1440}}) {
         for (const int level : {-1, 0, 1, 2}) {
@@ -1568,6 +1696,7 @@ public:
         renderers[i]->setGraphics(menu.graphics());
         if (enteringGarage) menu.setGarageAsset(asset);
         const bool localMode = menu.multiplayer() && localSession.active;
+        const bool trials = localMode && view.course != Course::DragStrip;
         const DriveInput input = driving ? (localMode
             ? (controls.localP1UsesKeyboard() ? controls.keyboardDrive() : controls.firstGamepadDrive())
             : controls.drive()) : DriveInput{};
@@ -1579,14 +1708,19 @@ public:
                 reset();
                 car.driveModeIndex = mode;
             }
-            if (localMode && (controls.menu().reset ||
+            if (localMode && !trials && (controls.menu().reset ||
                 (localSession.winner() >= 0 && controls.localMenu(0).confirm))) reset();
             for (int driver=0;driver<(localMode?2:1);++driver) {
                 auto& driven = localMode ? localSession.players[driver] : car;
+                if (view.course==Course::DragStrip && (localMode?localSession.lanes[driver]:drag).done()) continue;
                 const auto vehicle = localMode ? menu.local.players[driver].model : model;
                 const auto pressed = [&](Action action) {
                     return localMode ? controls.localPressed(driver,action) : controls.justPressed(action);
                 };
+                if (trials && pressed(Action::Reset)) {
+                    trial[driver].spawn(driven,driver?*view.secondAsset:asset,view.course,driver);
+                    (driver?*otherEffects:effects).clear();
+                }
                 if (wasDriving && (pressed(Action::DriveMode) || (!localMode && modeHovered && controls.menu().click)))
                     cycleDriveMode(vehicle, driven);
                 if (isTurbine(vehicle,driven.setup.engine) || electricOnly(vehicle,driven)) continue;
@@ -1595,11 +1729,17 @@ public:
                 if (shift) shiftGear(driven,shift);
             }
             if (controls.justPressed(Action::Night)) night = !night;
-            const auto look = controls.look();
-            cameraInput.update(window.get(), camera, dt, look);
+            if (trials) {
+                cameraInput.update(window.get(),trial[0].camera,dt,controls.localLook(0));
+                trial[1].camera.updateStick(controls.localLook(1),dt);
+            } else cameraInput.update(window.get(),camera,dt,controls.look());
             accumulator += dt;
             while (accumulator >= fixedStep) {
-                if (localSession.active) {
+                if (trials) {
+                    trial[0].step(localSession.players[0],asset,view.course,input,effects,fixedStep);
+                    trial[1].step(localSession.players[1],*view.secondAsset,view.course,controls.secondDrive(),*otherEffects,fixedStep);
+                    car = localSession.players[0];
+                } else if (localSession.active) {
                     localSession.step({input, controls.secondDrive()}, {&asset,view.secondAsset}, fixedStep);
                     car = localSession.players[0];
                     effects.update(asset, car, fixedStep, view.camp, view.course);
@@ -1611,12 +1751,16 @@ public:
                 auto& world = view.course == Course::Autobahn ? autobahn : camp;
                 effects.shiftOrigin(world.rebase(car.position));
             }
-            camera.updateSpeed(glm::length(car.velocity), dt);
+            if (trials) {
+                for (int p=0; p<2; ++p)
+                    trial[p].camera.updateSpeed(glm::length(localSession.players[p].velocity),dt);
+            } else camera.updateSpeed(glm::length(car.velocity), dt);
         }
         if (driving && view.course == Course::DerelictCamp) campSeconds += dt;
         view.campSeconds = campSeconds;
         if (view.course == Course::DragStrip) view.dragSignal = localMode ? localSession.signal() : drag.signal();
-        audio.update(model, car, driving,localMode?&localSession.players[1]:nullptr,menu.local.players[1].model);
+        const bool results = localMode && !trials && localSession.winner()>=0;
+        audio.update(model, car, driving && !results,localMode?&localSession.players[1]:nullptr,menu.local.players[1].model);
 
         ChaseCamera orbit;
         float orbitTime = menu.time();
@@ -1626,7 +1770,11 @@ public:
         orbit.yaw = 2.34f + 0.34f * std::sin(orbitTime * 0.66f);
         orbit.pitch = -0.065f + 0.04f * std::sin(orbitTime * 0.81f);
         if (menu.screen() == Screen::Garage) orbit = menu.garageCamera();
-        if (view.titleDrift) {
+        if (trials && !view.menu) {
+            auto& second = *renderers[std::size_t(view.secondAsset->model)];
+            second.setGraphics(menu.graphics());
+            renderTrials(view, *renderers[i], second, asset, effects, *otherEffects, trial, width, height, night);
+        } else if (view.titleDrift) {
             titleDrift.update(asset, dt);
             renderers[i]->render(asset, titleDrift.car, titleDrift.camera(), titleDrift.effects, width, height, false, view);
         } else {
@@ -1636,7 +1784,19 @@ public:
                                  effects, width, height, !view.menu && night, view);
         }
         if (localMode && !view.menu) {
-            if (driving) menu.drawLocalRace(ui,controls,localSession);
+            if (driving && trials) {
+                for (int p=0; p<2; ++p)
+                    trial[p].draw(ui,p,localSession.players[p],menu.local.players[p].model);
+                const auto bounds = ui.viewportBounds();
+                ui.rect({bounds.x,358,bounds.w,4},localUi::navy);
+                const auto pause = controls.binding(int(Action::Pause),!controls.localP1UsesKeyboard());
+                ui.rounded({555,345,170,30},6,localUi::navy);
+                localUi::center(ui,pause+"   Pause",640,349,17,localUi::soft);
+                if (!controls.localP1Connected() || !controls.localP2Connected()) {
+                    ui.scrim({0,0,0,.55f});
+                    localUi::center(ui,"PAUSED    /    Reconnect controller",640,338,34,localUi::paper);
+                }
+            } else if (driving) menu.drawLocalRace(ui,controls,localSession);
         } else if (!view.menu) {
             const auto pauseBinding = controls.binding(static_cast<int>(Action::Pause), controls.usingGamepad());
             drawHud(ui, car, menu.playerCar(), courseName(menu.course()), pauseBinding, driving, view.time, modeHovered);
@@ -1676,7 +1836,8 @@ private:
             status = line;
             std::snprintf(line,sizeof line,"Reaction  %.3f s",drag.reaction);
             hint = line;
-            if (drag.phase == Phase::Finished) hint += "     " + key(Action::Reset) + " to retry";
+            if (drag.phase == Phase::Finished) hint += "     0-60  " + localUi::number(drag.zeroToSixty) +
+                                                      "     " + key(Action::Reset) + " to retry";
             else hint += "     " + std::to_string(int(dragFinish-car.position.x)+1) + " m left";
         }
         if (drag.signal()==4) accent = {.23f,1,.64f,1};
@@ -1738,10 +1899,21 @@ private:
         recovery.reset(car.position);
         camera = {};
         effects.clear();
-        if (menu.multiplayer() && menu.course() == Course::DragStrip) {
+        if (menu.multiplayer()) {
             if (!otherEffects) otherEffects = std::make_unique<TireEffects>();
             otherEffects->clear();
-            localSession.reset(menu.local.setups());
+            if (menu.course() == Course::DragStrip) localSession.reset(menu.local.setups());
+            else {
+                localSession = {};
+                localSession.active = true;
+                trial = {};
+                for (int p=0; p<2; ++p) {
+                    const auto model = menu.local.players[p].model;
+                    auto& player = localSession.players[p];
+                    player.setup = menu.local.players[p].setup;
+                    trial[p].spawn(player,sceneAsset(model,std::size_t(model)),menu.course(),p);
+                }
+            }
             car = localSession.players[0];
         }
         else localSession.end();
@@ -1775,6 +1947,7 @@ private:
     CampWorld autobahn{6083u, Course::Autobahn};
     CarState car;
     LocalSession localSession;
+    std::array<LocalTrial,2> trial;
     ChaseCamera camera;
     CameraInput cameraInput;
     Screen lastScreen = Screen::Splash;
@@ -1951,6 +2124,7 @@ void run(const std::filesystem::path& assets, CarModel model, bool smoke, bool c
         scene.menu = false;
         scene.course = Course::DragStrip;
         session.reset(garage.setups());
+        drawPair();
         const DriveInput hold{1, 0, false, false, false, true}, go{1};
         for (int j = 0; j < 3600; ++j) {
             session.step({j < 198 ? hold : go, j < 210 ? hold : go}, {&asset, &second}, fixedStep);
@@ -1960,8 +2134,53 @@ void run(const std::filesystem::path& assets, CarModel model, bool smoke, bool c
         if (session.winner() != 0 || session.lanes[1].phase != DragRace::Phase::Finished)
             throw std::runtime_error("Mixed-car race failed to record both finishes");
         drawPair();
+        TireEffects other;
+        scene.secondEffects = &other;
+        const auto characters = loadZoneCharacters(assets / "mmorp-zone.glb");
+        for (auto course : {Course::DustlineOval, Course::MmorpZone}) {
+            scene.course = course;
+            scene.zoneCharacters = &characters;
+            std::array<LocalTrial,2> trials{};
+            for (int p=0; p<2; ++p) {
+                auto& trial = trials[p];
+                auto& player = session.players[p];
+                const auto& vehicle = p?second:asset;
+                trial.spawn(player,vehicle,course,p);
+                for (int step=0; step<480 && !trial.timer.running(); ++step)
+                    trial.step(player,vehicle,course,go,p?other:effects,fixedStep);
+                if (!trial.timer.running()) throw std::runtime_error("Local trial missed start line");
+                trial.spawn(player,vehicle,course,p);
+                const auto& gates = lapGates(course);
+                const auto cross = [&](const LapGate& gate, float dt) {
+                    const glm::vec3 motion{gate.forward.x,0,gate.forward.y};
+                    trial.timeStep(gate.center-motion,gate.center+motion,dt);
+                };
+                cross(gates.front(),.1f);
+                for (float dt : {.1f, p?.12f:.08f}) {
+                    for (std::size_t i=1;i<gates.size();++i) cross(gates[i],dt);
+                    cross(gates.front(),dt);
+                }
+                if (trial.completed!=2 || trial.best!=(p==0) ||
+                    trial.result.find(p?'+':'-')==std::string::npos)
+                    throw std::runtime_error("Local lap delta failed");
+            }
+            ui.begin(1280,720);
+            renderTrials(scene,firstRenderer,secondRenderer,asset,effects,other,trials,1280,720,course==Course::MmorpZone);
+            GLint splitViewport[4]{};
+            glGetIntegerv(GL_VIEWPORT,splitViewport);
+            if (splitViewport[2]!=1280 || splitViewport[3]!=720)
+                throw std::runtime_error("Split-screen HUD did not restore full viewport");
+            for (int p=0;p<2;++p) trials[p].draw(ui,p,session.players[p],p?second.model:model);
+            ui.finish();
+            if (glGetError()!=GL_NO_ERROR) throw std::runtime_error("Split-screen rendering failed");
+            const auto best = trials[0].timer.times()->fastest;
+            trials[0].spawn(session.players[0],asset,course,0);
+            if (trials[0].timer.running() || trials[0].timer.times()->fastest!=best || !trials[1].timer.running())
+                throw std::runtime_error("Local reset affected trial records or other driver");
+        }
     }
     if (smoke) {
+        smokeTestOvalWalls(asset);
         std::string localSessionError;
         if (!runLocalSessionTests(asset, localSessionError)) throw std::runtime_error(localSessionError);
         Renderer renderer(asset, assets);

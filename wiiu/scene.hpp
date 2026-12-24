@@ -86,7 +86,7 @@ struct Scene {
     glm::mat4 view{1};
     float fov=55.f;
     using V = glm::vec3;
-    Geometry world,nightWorld,stars;
+    Geometry world,nightWorld,stars,flags;
     size_t ovalRoadEnd=0;
     float viewFar=480.f;
     Optics optics;
@@ -95,18 +95,6 @@ struct Scene {
     static constexpr float r=ovalTurnRadius, l=ovalStraightHalfLength, w=ovalRoadHalfWidth;
     static constexpr float pi=3.14159265f;
     static constexpr V up{0,1,0};
-
-    // Sample the same two straights and semicircles used by the lap gates.
-    static V road(float s,float offset,float y)
-    {
-        if (s<=2*l) return {s-l,y,offset};
-        s-=2*l;
-        if (s<=pi*r) return {l+(r-offset)*std::sin(s/r),y,r-(r-offset)*std::cos(s/r)};
-        s-=pi*r;
-        if (s<=2*l) return {l-s,y,2*r-offset};
-        s-=2*l;
-        return {-l-(r-offset)*std::sin(s/r),y,r+(r-offset)*std::cos(s/r)};
-    }
 
     void build()
     {
@@ -122,8 +110,9 @@ struct Scene {
         }
         stars.upload();
         world.quad({-320,-.04f,-320},{320,-.04f,-320},{320,-.04f,320},{-320,-.04f,320},0xe4ad72);
-        constexpr int count=240;
-        constexpr float step=(4*l+2*pi*r)/count;
+        using dustline::road;
+        constexpr int count=dustline::count;
+        constexpr float step=dustline::step;
         for(int i=0;i<count;++i) {
             float a=i*step,b=(i+1)*step;
             auto lane=[&](float left,float right,float y,unsigned color){
@@ -135,18 +124,7 @@ struct Scene {
                 lane(sign*(w-.23f),sign*(w-.08f),.009f,0xfff2d9);
                 lane(sign*w,sign*(w+.85f),.012f,i%2?0xf75529:0xffeed2);
                 lane(sign*(w+.85f),sign*(w+2),-.014f,0xc38856);
-                float edge=sign<0?-9.f:10.f;
-                auto wall=[&](float low,float high,unsigned color) {
-                    world.quad(road(a,edge,low),road(b,edge,low),road(b,edge,high),road(a,edge,high),color);
-                };
-                wall(-.06f,.78f,i%12<6?0x243347:0xd75026);
-                wall(.78f,.87f,0xffe2b5);
-                if(i%8==0) {
-                    auto p=road(a,edge,0);
-                    world.box(p-V(.07f,0,.07f),p+V(.07f,2.95f,.07f),0x323747);
-                    world.quad(p+up*2.1f,road(a+2,edge,2.38f),road(a+2,edge,2.55f),p+up*2.9f,
-                               i%16?0xff5928:0x116581);
-                }
+                dustline::barrier(world,i,sign<0?dustline::outer:dustline::inner);
             }
         }
         float start=lapGates(Course::DustlineOval).front().center.x;
@@ -156,14 +134,7 @@ struct Scene {
                        (i+j)%2?0x171e29:0xfff9ec);
         }
         ovalRoadEnd=world.vertices.size();
-        for(float side:{-7.f,7.f}) {
-            world.box({start,-.1f,side-.21f},{start+.65f,5.6f,side+.21f},0x192536);
-            world.box({start-.1f,0,side-.32f},{start+.75f,1.4f,side+.32f},0xff5727);
-        }
-        world.box({start,4.45f,-7.3f},{start+.65f,5.95f,7.3f},0x152337);
-        world.box({start-.03f,4.45f,-7.3f},{start,4.56f,7.3f},0xff642d);
-        for(int i=0;i<5;++i)
-            world.box({start-.04f,4.12f,i*.42f-1},{start+.2f,4.39f,i*.42f-.74f},0x52ffb2);
+        dustline::gantry(world);
         const char* name="DUSTLINE";
         float pen=-2.25f;
         for(;*name;++name) {
@@ -174,26 +145,7 @@ struct Scene {
             }
             pen+=(g.width+1)*.057f;
         }
-        // Layered sandstone cliffs surrounding the track.
-        for(int i=0;i<71;++i) {
-            float angle=2*pi*i/71;
-            V center=V(std::cos(angle),0,std::sin(angle))*float(138+i*23%67)+V(0,0,r);
-            float height=13+i*17%34, radius=13+i*7%19;
-            for(int j=0;j<8;++j) {
-                auto rim=[&](int k,float y,float width){
-                    float a=k*pi/4;
-                    return center+V(std::cos(a)*radius*width,height*y,std::sin(a)*radius*width);
-                };
-                auto band=[&](float y,float y2,float width,float width2,unsigned color){
-                    world.quad(rim(j,y,width),rim(j+1,y,width),rim(j+1,y2,width2),rim(j,y2,width2),
-                               color,.86f+.15f*std::cos(j*pi/4));
-                };
-                band(-.05f,.48f,1.55f,.78f,0xd98d61);
-                band(.48f,.83f,.78f,.72f,0xba6c52);
-                band(.83f,.92f,.72f,.69f,0xe49766);
-                band(.92f,1,.69f,.68f,0xb56750);
-            }
-        }
+        dustline::mesas(world);
         // Bake the gantry shadow and the pools along the track into separate
         // day/night streams. Changing time of day only switches buffers.
         nightWorld=world;
@@ -219,6 +171,13 @@ struct Scene {
     void update(const Race& race)
     {
         viewFar=480.f;
+        flags.vertices.clear();
+        if(!race.inMenu()) {
+            trackFlags(race.course(),race.seconds,[&](V a,V b,V c,V d,unsigned color) {
+                flags.quad(a,b,c,d,color,race.night?.48f:1.f);
+            });
+            flags.upload();
+        }
         if(race.duelSetup || race.duelMap) {
             fov=32.5f;
             const V target(0,.64f,0), eye=target+V(-11.9f,2.45f,0);
@@ -319,7 +278,7 @@ struct Scene {
             } else landscapes.draw(race,matrix,blur);
         };
         if(race.inMenu()) showroom.room.draw(vp);
-        else scenery(vp);
+        else { scenery(vp); flags.draw(vp); }
         // Accumulate two shutter samples around the vanishing point. Keep
         // the original depth for the car, particles and light sprites.
         float speed=race.camera.speedEffect;

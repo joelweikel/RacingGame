@@ -8,6 +8,8 @@
 #include "camp.hpp"
 #include "camp_trees.hpp"
 #include "drag_strip.hpp"
+#include "track_flags.hpp"
+#include "track_surface.hpp"
 #include "grass_renderer.hpp"
 #include "mmorp_zone.hpp"
 #include "shader.hpp"
@@ -156,6 +158,10 @@ uniform bool uGroundPass;
 uniform bool uMenuLight;
 uniform int uCourse;
 uniform vec3 uOvalDimensions;
+uniform bool uDetailedTrack;
+uniform bool uTrackProp;
+uniform bool uPoster;
+uniform bool uSharedStrip;
 uniform vec4 uAutobahnShape;
 uniform vec2 uAutobahnOrigin;
 uniform vec2 uZoneRoad;
@@ -163,6 +169,7 @@ uniform float uZoneTime;
 uniform sampler2D uBaseColor;
 uniform bool uTextured;
 uniform vec2 uAlphaMask;
+uniform float uGhostFade;
 uniform bool uCampGround;
 uniform float uGroundHeight;
 uniform bool uReceivesVehicleLights;
@@ -325,11 +332,17 @@ vec4 sceneReflection(vec3 normal, vec3 direction) {
 }
 
 void main() {
+    if (uGhostFade > 0.0) {
+        ivec2 p = ivec2(gl_FragCoord.xy);
+        int rank = ((p.x ^ p.y) & 1) * 8 + (p.y & 1) * 4
+                 + ((p.x ^ p.y) & 2) + ((p.y & 2) >> 1);
+        if (float(rank) + 0.5 >= (1.0 - uGhostFade) * 16.0) discard;
+    }
     vec3 toEye = uEye - worldPosition;
     float distanceToEye = length(toEye);
     vec3 view = toEye / max(distanceToEye, 0.0001);
     float fog = uCourse == 2 || uCourse == MmorpZone ? 0.0 :
-        1.0 - exp(-distanceToEye * (uCourse == 5 ? 0.0017 : uCourse == Autobahn ? 0.0033 : 0.014));
+        1.0 - exp(-distanceToEye * ((uCourse == 5 || uCourse == 1) ? 0.0017 : uCourse == Autobahn ? 0.0033 : 0.014));
     if (uGroundPass) {
         if (uCourse == MmorpZone) {
             vec3 normal = normalize(worldNormal);
@@ -369,10 +382,10 @@ void main() {
             float z = abs(p.y);
             float aa = max(0.006, fwidth(p.y));
             float ax = max(0.01, fwidth(p.x));
-            float grain = skyNoise(p * 56.0) * (1.0 - smoothstep(8.0, 28.0, distanceToEye));
+            float grain = skyNoise(p * 36.0) * (1.0 - smoothstep(8.0, 28.0, distanceToEye));
             float wear = skyNoise(p * vec2(0.36, 11.0));
             float rubber = 1.0 - smoothstep(0.14, 0.65, abs(abs(z - 4.0) - 0.82));
-            asphalt = vec3(0.072,0.081,0.093) * (0.72 + grain * 0.42 + wear * 0.22);
+            asphalt = vec3(0.072,0.081,0.093) * (0.77 + grain * 0.31 + wear * 0.22);
             asphalt *= 1.0 - rubber * (0.52 + 0.33 * wear) * (1.0 - smoothstep(14.0, 240.0, p.x));
             vec3 white = vec3(0.88,0.84,0.71);
             vec3 red = vec3(0.93,0.072,0.009);
@@ -380,7 +393,7 @@ void main() {
             float stripe = 1.0 - smoothstep(0.105,0.105+aa,abs(z - 7.87));
             asphalt = mix(asphalt, red, shoulder);
             asphalt = mix(asphalt, white, stripe);
-            asphalt = mix(asphalt, vec3(0.95,0.52,0.027), 1.0-smoothstep(0.055,0.055+aa,abs(z-0.18)));
+            if (!uSharedStrip) asphalt = mix(asphalt, vec3(0.95,0.52,0.027), 1.0-smoothstep(0.055,0.055+aa,abs(z-0.18)));
             float start = 1.0-smoothstep(0.12,0.12+ax,abs(p.x));
             float finish = 1.0-smoothstep(0.68,0.68+ax,abs(p.x-402.336));
             float check = mod(floor((p.x-402.336)/0.34)+floor(p.y/0.34),2.0);
@@ -388,23 +401,14 @@ void main() {
             asphalt = mix(asphalt, mix(vec3(0.01),white,check), finish);
             float sand = skyNoise(p * 0.24)*0.26 + 0.75 + grain*0.12;
             asphalt = mix(asphalt, vec3(0.62,0.34,0.16)*sand, smoothstep(9.2,9.4,z));
+            if (uDetailedTrack) {
+                asphalt = desertMaterial(asphalt,p,distanceToEye,smoothstep(9.2,9.4,z),z-4.0);
+                float seam = abs(fract(p.x/6.0+.5)-.5)*6.0;
+                asphalt *= 1.0-.35*(1.0-smoothstep(.012,.012+ax,seam))*(1.0-shoulder);
+            }
         } else if (uCourse == 1) {
-            vec2 oval = worldPosition.xz - vec2(0.0, uOvalDimensions.y);
-            vec2 turn = vec2(max(abs(oval.x) - uOvalDimensions.x, 0.0), oval.y);
-            float distanceOnTrack = length(turn) - uOvalDimensions.y;
-            float edge = abs(distanceOnTrack);
-            float aa = max(fwidth(distanceOnTrack), 0.025);
-            float curb = 1.0 - smoothstep(0.38, 0.38 + aa, abs(edge - 5.2));
-            float paved = 1.0 - smoothstep(uOvalDimensions.z - 0.2 - aa, uOvalDimensions.z + 0.2 + aa, edge);
-            float sand = 0.5 + 0.25 * sin(oval.x * 0.91 + oval.y * 0.35) * cos(oval.y * 0.83 - oval.x * 0.21);
-            asphalt = mix(mix(vec3(0.41, 0.25, 0.15), vec3(0.52, 0.34, 0.21), sand),
-                          vec3(0.083, 0.097, 0.116), paved);
-            float distanceStripe = abs(oval.x) < uOvalDimensions.x ? oval.x : atan(turn.y, turn.x) * uOvalDimensions.y;
-            asphalt = mix(asphalt, mix(vec3(0.87, 0.78, 0.60), vec3(0.50, 0.12, 0.08),
-                          step(0.5, fract(distanceStripe * 0.56))), curb);
-            float start = (1.0 - smoothstep(0.30, 0.30 + aa, abs(oval.x - 12.0))) * paved;
-            float checker = mod(floor(oval.x * 5.0) + floor(oval.y * 3.0), 2.0);
-            asphalt = mix(asphalt, mix(vec3(0.22), vec3(0.78), checker), start);
+            asphalt = ovalMaterial(worldPosition.xz,uOvalDimensions,distanceToEye,
+                                   max(.012,distanceToEye*.0014),uDetailedTrack);
         } else if (uCourse == Autobahn) {
             vec2 p = worldPosition.xz + uAutobahnOrigin;
             float across = autobahnOffset(p);
@@ -458,7 +462,13 @@ void main() {
 
     vec4 base = uTextured ? texture(uBaseColor, textureUV) : vec4(1.0);
     if (uAlphaMask.x >= 0.0 && base.a * uAlphaMask.y < uAlphaMask.x) discard;
+    if (uPoster) {
+        vec3 printColor = mix(vec3(.96),base.rgb,base.a);
+        pixelColor = vec4(mix(printColor*(uNight?.72:1.0),skyRadiance(-view),fog),1.0);
+        return;
+    }
     vec3 albedo = uColor * base.rgb;
+    if (uDetailedTrack && uTrackProp) albedo = trackStone(albedo,worldPosition);
     if (uCampGround && uCourse == Autobahn) {
         vec2 p = worldPosition.xz + uAutobahnOrigin;
         float across = autobahnOffset(p);
@@ -667,6 +677,39 @@ GLuint createShaderProgram(const char* vertexSource, const char* fragmentSource)
 
 namespace {
 
+// Group static track geometry by material so each color takes one draw call.
+struct TrackGeometry {
+    using V = glm::vec3;
+    std::map<std::pair<int,unsigned>,MeshPart> batches;
+    void quad(V a,V b,V c,V d,unsigned color,float /* Wii U baked shade */=1.f,int group=0) {
+        auto& mesh = batches[{group,color}];
+        const auto n = glm::normalize(glm::cross(b-a,c-a));
+        const auto first = static_cast<std::uint32_t>(mesh.vertices.size());
+        for (auto point : {a,b,c,d}) mesh.vertices.push_back({point,n});
+        mesh.indices.insert(mesh.indices.end(),{first,first+1,first+2,first,first+2,first+3});
+        const auto rgb = V(color>>16,(color>>8)&255,color&255)/255.f;
+        mesh.surface.color = glm::pow(rgb,V(2.2f));
+        if (group || color==0x52ffb2) mesh.surface.emission = mesh.surface.color*5.f;
+    }
+    void box(V lo,V hi,unsigned color) {
+        V x(hi.x-lo.x,0,0), y(0,hi.y-lo.y,0), z(0,0,hi.z-lo.z);
+        quad(lo,lo+z,lo+z+y,lo+y,color);
+        quad(hi,hi-y,hi-y-z,hi-z,color);
+        quad(lo,lo+y,lo+y+x,lo+x,color);
+        quad(hi,hi-x,hi-x-y,hi-y,color);
+        quad(lo,lo+x,lo+x+z,lo+z,color);
+        quad(hi,hi-z,hi-z-x,hi-x,color);
+    }
+    void oval() {
+        for(int i=0;i<dustline::count;++i)
+            for(float edge : {dustline::outer,dustline::inner}) dustline::barrier(*this,i,edge);
+        dustline::gantry(*this);
+        dustline::mesas(*this);
+        dragway::lettering([&](V p,V u,V v,unsigned color){quad(p,p+u,p+u+v,p+v,color);},
+                           {dustline::start-.06f,5.23f,0},{0,0,1},.148f,"DUSTLINE",0xfff6da);
+    }
+};
+
 MeshPart makeGround(float height)
 {
     constexpr float edge = 10000.0f;
@@ -827,6 +870,12 @@ Renderer::MeshBuffer::~MeshBuffer()
     glDeleteBuffers(1, &vertexBuffer_);
     glDeleteBuffers(1, &indexBuffer_);
     glDeleteTextures(1, &texture_);
+}
+
+void Renderer::MeshBuffer::streamVertices(const MeshPart& mesh)
+{
+    glBindBuffer(GL_ARRAY_BUFFER,vertexBuffer_);
+    glBufferData(GL_ARRAY_BUFFER,mesh.vertices.size()*sizeof(Vertex),mesh.vertices.data(),GL_STREAM_DRAW);
 }
 
 void Renderer::MeshBuffer::draw() const
@@ -1111,7 +1160,7 @@ private:
 };
 
 Renderer::Renderer(const CarAsset& asset, const std::filesystem::path& assets)
-    : slimWalkAsset_(assets / "slim-walk.glb"), ground_(makeGround(asset.groundHeight)), quality_(sceneryQuality()),
+    : assetDirectory_(assets), slimWalkAsset_(assets / "slim-walk.glb"), ground_(makeGround(asset.groundHeight)), quality_(sceneryQuality()),
       shadow_(std::make_unique<SunShadow>(quality_.shadowResolution))
 {
     body_.reserve(asset.body.size());
@@ -1131,7 +1180,7 @@ Renderer::Renderer(const CarAsset& asset, const std::filesystem::path& assets)
     }
 
     const std::string materialCode = std::string(skyLighting) + shadowSamplingGlsl +
-        vehicleLightingGlsl + campLightingGlsl + materialFragment;
+        vehicleLightingGlsl + campLightingGlsl + trackSurface + materialFragment;
     const std::string skyCode = std::string(skyLighting) + skyFragment;
     program_ = createShaderProgram(vertexShader, materialCode.c_str());
     try {
@@ -1159,6 +1208,7 @@ Renderer::Renderer(const CarAsset& asset, const std::filesystem::path& assets)
     instanced_ = glGetUniformLocation(program_, "uInstanced");
     textured_ = glGetUniformLocation(program_, "uTextured");
     alphaMask_ = glGetUniformLocation(program_, "uAlphaMask");
+    ghostFade_ = glGetUniformLocation(program_, "uGhostFade");
     campGround_ = glGetUniformLocation(program_, "uCampGround");
     viewProjection_ = glGetUniformLocation(program_, "uViewProjection");
     color_ = glGetUniformLocation(program_, "uColor");
@@ -1182,6 +1232,10 @@ Renderer::Renderer(const CarAsset& asset, const std::filesystem::path& assets)
     course_ = glGetUniformLocation(program_, "uCourse");
     zoneTime_ = glGetUniformLocation(program_, "uZoneTime");
     zoneRoadLength_ = glGetUniformLocation(program_, "uZoneRoad");
+    sharedStripUniform_ = glGetUniformLocation(program_, "uSharedStrip");
+    poster_ = glGetUniformLocation(program_, "uPoster");
+    trackProp_ = glGetUniformLocation(program_, "uTrackProp");
+    detailedTrack_ = glGetUniformLocation(program_, "uDetailedTrack");
     ovalDimensions_ = glGetUniformLocation(program_, "uOvalDimensions");
     glUniform4fv(glGetUniformLocation(program_, "uAutobahnShape"), 1, glm::value_ptr(autobahnShape));
     autobahnOrigin_ = glGetUniformLocation(program_, "uAutobahnOrigin");
@@ -1315,8 +1369,10 @@ void Renderer::render(const CarAsset& asset, const CarState& requestedCar, const
                       TireEffects& effects, int width, int height, bool night, const SceneView& scene)
 {
     const bool localMode = scene.localSession && scene.localSession->active;
-    const CarState& primaryCar = localMode ? scene.localSession->players[0] : requestedCar;
-    const CarState* secondaryCar = localMode ? &scene.localSession->players[1] : nullptr;
+    const bool split = localMode && scene.splitDriver >= 0;
+    const int driver = split ? scene.splitDriver : 0;
+    const CarState& primaryCar = localMode ? scene.localSession->players[driver] : requestedCar;
+    const CarState* secondaryCar = localMode ? &scene.localSession->players[1-driver] : nullptr;
     const auto& secondAsset = scene.secondAsset ? *scene.secondAsset : asset;
     const auto& secondRenderer = scene.secondRenderer ? *scene.secondRenderer : *this;
     const bool pairPreview = localMode && scene.menu;
@@ -1327,23 +1383,50 @@ void Renderer::render(const CarAsset& asset, const CarState& requestedCar, const
     const bool autobahn = !scene.menu && scene.course == Course::Autobahn;
     const bool zone = !scene.menu && scene.course == Course::MmorpZone;
     const bool drag = !scene.menu && scene.course == Course::DragStrip;
-    const auto dragModel = glm::translate(identity,up*asset.groundHeight);
-    if (drag && dragMeshes_[0].empty()) {
-        // Batch static geometry by material; the five lamp faces switch independently.
-        std::map<std::pair<int,unsigned>,MeshPart> batches;
+    const bool oval = !scene.menu && scene.course==Course::DustlineOval;
+    const auto trackModel = glm::translate(identity,up*asset.groundHeight);
+    if (drag && (dragMeshes_[0].empty() || sharedStrip_!=localMode)) {
+        sharedStrip_ = localMode;
+        for (auto& batch : dragMeshes_) batch.clear();
+        TrackGeometry geometry;
         dragway::build([&](glm::vec3 a,glm::vec3 b,glm::vec3 c,glm::vec3 d,unsigned color,int group) {
-            auto& mesh = batches[{group,color}];
-            auto n = glm::normalize(glm::cross(b-a,c-a));
-            const auto first = static_cast<std::uint32_t>(mesh.vertices.size());
-            for (auto p : {a,b,c,d}) mesh.vertices.push_back({p,n});
-            mesh.indices.insert(mesh.indices.end(),{first,first+1,first+2,first,first+2,first+3});
+            geometry.quad(a,b,c,d,color,1.f,group);
+        },sharedStrip_);
+        if (posterMeshes_.empty()) {
+            for (auto name : dragway::posters) {
+                MeshPart face;
+                face.baseColor=loadTrackPoster(assetDirectory_/name);
+                const float aspect=float(face.baseColor->width)/face.baseColor->height;
+                posterAspects_[posterMeshes_.size()]=aspect;
+                const auto size=dragway::posterSize(aspect);
+                const float w=size.x*.5f;
+                const glm::vec3 n(0,0,1);
+                face.vertices={{{-w,0,0},n,{0,1}},{{w,0,0},n,{1,1}},
+                               {{w,size.y,0},n,{1,0}},{{-w,size.y,0},n,{0,0}}};
+                face.indices={0,1,2,0,2,3};
+                posterMeshes_.emplace_back(face);
+            }
+        }
+        dragway::frames(geometry,posterAspects_);
+        for (auto& [key,mesh] : geometry.batches) dragMeshes_[key.first].emplace_back(mesh);
+    }
+    if (oval && ovalMeshes_.empty()) {
+        TrackGeometry geometry;
+        geometry.oval();
+        for (auto& entry : geometry.batches) ovalMeshes_.emplace_back(entry.second);
+    }
+    if (drag || oval) {
+        TrackGeometry flags;
+        trackFlags(scene.course,scene.time,[&](auto a,auto b,auto c,auto d,unsigned color) {
+            flags.quad(a,b,c,d,color);
         });
-        for (auto& [key,mesh] : batches) {
-            const auto [group,rgb] = key;
-            auto color = glm::vec3(rgb>>16,(rgb>>8)&255,rgb&255)/255.f;
-            mesh.surface.color = glm::pow(color,glm::vec3(2.2f));
-            if (group) mesh.surface.emission = mesh.surface.color * 5.f;
-            dragMeshes_[group].emplace_back(mesh);
+        if (flagCourse_!=scene.course) {
+            flagCourse_=scene.course;
+            flagMeshes_.clear();
+            for (const auto& batch : flags.batches) flagMeshes_.emplace_back(batch.second);
+        } else {
+            std::size_t i=0;
+            for (const auto& batch : flags.batches) flagMeshes_[i++].streamVertices(batch.second);
         }
     }
     const auto groundModel = autobahn ? glm::translate(identity, {car.position.x, 0.0f, car.position.z}) : identity;
@@ -1358,7 +1441,7 @@ void Renderer::render(const CarAsset& asset, const CarState& requestedCar, const
         target = {0,asset.groundHeight+.64f,0};
         eye = target + glm::vec3(-11.9f,2.45f,0);
         fov = 32.5f;
-    } else if (localMode) {
+    } else if (localMode && !split) {
         const LocalCameraFrame frame = localCameraFrame(*scene.localSession, aspect);
         localCameraDistance = frame.distance;
         const glm::vec3 orbit = forward(camera.yaw);
@@ -1374,6 +1457,17 @@ void Renderer::render(const CarAsset& asset, const CarState& requestedCar, const
         target = view.target;
         fov = view.fov;
         if (drag) target.y += .51f;
+    }
+    float ghostFade = 0.f;
+    if (split) {
+        const auto separation = secondaryCar->position - car.position;
+        const auto direction = forward(car.heading);
+        const auto along = glm::dot(separation, direction);
+        const auto sight = target - eye;
+        const auto t = glm::clamp(glm::dot(secondaryCar->position-eye,sight)/glm::dot(sight,sight),0.f,1.f);
+        const float gap = std::max(std::abs(along)-4.5f, glm::length(separation-along*direction)-2.f);
+        const float obstruction = glm::distance(secondaryCar->position,eye+t*sight)-1.7f;
+        ghostFade = .6875f * (1.f-glm::smoothstep(0.f,1.f,std::min(gap,obstruction)));
     }
     const glm::mat4 view = glm::lookAt(eye, target, up);
     constexpr float menuAspect = 1280.0f / 720.0f;
@@ -1413,7 +1507,6 @@ void Renderer::render(const CarAsset& asset, const CarState& requestedCar, const
                                    (night ? 0.30f : 0.0f) + (car.brakeLights ? (night ? 0.82f : 0.28f) : 0.0f)};
         }
     }
-    const glm::mat4 mirrored = glm::scale(bodyModel, glm::vec3(1.0f, 1.0f, -1.0f));
     struct VehiclePose {
         glm::mat4 body, reflection;
         std::array<glm::mat4,4> wheels, calipers;
@@ -1441,14 +1534,11 @@ void Renderer::render(const CarAsset& asset, const CarState& requestedCar, const
         return pose;
     };
     const auto primaryPose = poseFor(asset, car, baseModel);
-    const auto& wheelModels = primaryPose.wheels;
-    const auto& caliperModels = primaryPose.calipers;
-    const auto* paint = car.setup.paint.x >= 0 ? &primaryPose.paint : nullptr;
     VehiclePose secondPose;
     if (secondaryCar) {
         // Each GLB can have its own hub height. Both cars sit on the same road plane.
-        auto base = vehicleTransform(secondAsset,*secondaryCar,false);
-        base[3].y += asset.groundHeight - secondAsset.groundHeight;
+        auto base = vehicleTransform(secondAsset,*secondaryCar,zone);
+        if (!zone) base[3].y += asset.groundHeight - secondAsset.groundHeight;
         secondPose = poseFor(secondAsset,*secondaryCar,base);
     }
     const auto vehicles = [&](auto&& visit) {
@@ -1529,26 +1619,38 @@ void Renderer::render(const CarAsset& asset, const CarState& requestedCar, const
     });
     bool traced = false;
 #ifdef RACING_DXR
-    if (graphics_.pathTracing && !localMode && !drag && (!scene.menu || (scene.showCar && !scene.titleDrift))) {
-        if (!pathTracer_) pathTracer_ = PathTracer::acquire();
-        if (pathTracer_) {
+    auto& tracer = pathTracers_[driver];
+    if (graphics_.pathTracing && (!localMode || split) && !drag &&
+        (!scene.menu || (scene.showCar && !scene.titleDrift))) {
+        if (!tracer) tracer = PathTracer::acquire(driver == 1);
+        if (tracer) {
             std::vector<PathInstance> instances;
-            const auto add = [&](const MeshBuffer& part, const glm::mat4& transform, unsigned kind, unsigned movingSlot = 0) {
+            const auto add = [&](const MeshBuffer& part, const glm::mat4& transform, unsigned kind,
+                                 unsigned movingSlot = 0, const CarState* state = nullptr,
+                                 const VehiclePose* pose = nullptr) {
                 if (!part.pathMesh()) return;
                 const auto& surface = part.surface();
-                instances.push_back({&part.pathMesh(), transform,
-                    surface.paint && paint ? *paint : surface.color, surfaceEmission(surface, night, car.brakeLights),
-                    kind, movingSlot});
+                const bool paint = surface.paint && pose && state->setup.paint.x >= 0;
+                instances.push_back({&part.pathMesh(), transform, paint ? pose->paint : surface.color,
+                    surfaceEmission(surface, night, state && state->brakeLights),
+                    kind, movingSlot, ghostFade > 0 && state == secondaryCar});
             };
-            for (const auto& part : body_) {
-                if (!car.setup.shows(part.carPart())) continue;
-                add(part, bodyModel, 0, 1);
-                if (part.mirrorAcrossBody()) add(part, mirrored, 0, 2);
-            }
-            for (unsigned i = 0; i < wheelModels.size(); ++i) {
-                for (const auto& part : wheel_) add(part, wheelModels[i], 0, i + 1);
-                for (const auto& part : caliper_) add(part, caliperModels[i], 0, i + 1);
-            }
+            vehicles([&](const Renderer& meshes, const CarState& state, const VehiclePose& pose) {
+                // Distinct motion slots even when both players chose the same GLB.
+                const unsigned base = &state == secondaryCar ? 4 : 0;
+                const auto part = [&](const MeshBuffer& mesh, const glm::mat4& transform, unsigned slot) {
+                    add(mesh,transform,0,base+slot,&state,&pose);
+                };
+                for (const auto& mesh : meshes.body_) {
+                    if (!state.setup.shows(mesh.carPart())) continue;
+                    part(mesh,pose.body,1);
+                    if (mesh.mirrorAcrossBody()) part(mesh,pose.reflection,2);
+                }
+                for (unsigned i=0; i<pose.wheels.size(); ++i) {
+                    for (const auto& mesh : meshes.wheel_) part(mesh,pose.wheels[i],i+1);
+                    for (const auto& mesh : meshes.caliper_) part(mesh,pose.calipers[i],i+1);
+                }
+            });
             if (zone) {
                 add(*zoneRoad_, identity, pathZoneRoad);
                 visitZoneCharacters([&](const MeshBuffer& mesh, const glm::mat4& model) { add(mesh, model, 0, 1); });
@@ -1557,19 +1659,20 @@ void Renderer::render(const CarAsset& asset, const CarState& requestedCar, const
                 visitSlim([&](const MeshBuffer& mesh, const glm::mat4& model) { add(mesh, model, 0, 1); });
             }
             else if (!scene.menu) add(ground_, groundModel, 1);
+            if (oval) for (const auto& part : ovalMeshes_) add(part,trackModel,5);
             const auto sceneTag = static_cast<unsigned>(scene.course) +
                 (static_cast<unsigned>(Course::MmorpZone) + 1u) * static_cast<unsigned>(asset.model);
             const PathView pathView{viewProjection, eye, lightDirection, lamps, streetlights,
                 camp ? camp->origin() : glm::dvec2(0.0),
                 {ovalStraightHalfLength, ovalTurnRadius, ovalRoadHalfWidth}, zoneParameters, viewDistance, sceneTag,
                 scene.menu ? Course::TestGrid : scene.course, night, scene.menu,
-                graphics_.pathSamples(), car.setup};
+                graphics_.pathSamples(), car.setup, 1.f-ghostFade,quality_.detailedTrack};
             const float renderScale = graphics_.resolutionScale();
-            traced = pathTracer_->trace(pathView, instances, std::max(1, static_cast<int>(width * renderScale)),
+            traced = tracer->trace(pathView, instances, std::max(1, static_cast<int>(width * renderScale)),
                                         std::max(1, static_cast<int>(height * renderScale)));
         }
-    } else if (pathTracer_) {
-        pathTracer_->resetHistory();
+    } else if (tracer) {
+        tracer->resetHistory();
     }
     pathTracingActive_ = traced;
 #endif
@@ -1591,10 +1694,12 @@ void Renderer::render(const CarAsset& asset, const CarState& requestedCar, const
                 map.setMask(part.texture() ? part.texture() : whiteTexture_, part.alphaCutoff(), part.alphaFactor());
                 part.draw();
             };
-            drawOpaque([&](const MeshBuffer& mesh, const glm::mat4& model, const CarState&, const VehiclePose&) {
-                drawDepth(mesh, model);
+            drawOpaque([&](const MeshBuffer& mesh, const glm::mat4& model, const CarState& state, const VehiclePose&) {
+                if (&state != secondaryCar || ghostFade == 0) drawDepth(mesh, model);
             });
-            if (drag) for (const auto& part : dragMeshes_[0]) drawDepth(part,dragModel);
+            if (oval || drag) for (const auto& part : flagMeshes_) drawDepth(part,trackModel);
+            if (oval) for (const auto& part : ovalMeshes_) drawDepth(part,trackModel);
+            if (drag) for (const auto& part : dragMeshes_[0]) drawDepth(part,trackModel);
             if (camp) {
                 visitSlim(drawDepth);
                 camp_->drawSurfaces(*camp, matrix, [&](const MeshBuffer& mesh, const glm::mat4& model, bool) {
@@ -1657,6 +1762,8 @@ void Renderer::render(const CarAsset& asset, const CarState& requestedCar, const
     glUniform1i(campGround_, GL_FALSE);
     const Course shaderCourse = scene.menu ? Course::TestGrid : scene.course;
     glUniform1i(course_, static_cast<int>(shaderCourse));
+    glUniform1i(sharedStripUniform_,drag && localMode);
+    glUniform1i(detailedTrack_,quality_.detailedTrack);
     glUniform3f(ovalDimensions_, ovalStraightHalfLength, ovalTurnRadius, ovalRoadHalfWidth);
     const glm::dvec2 origin = autobahn && camp ? camp->origin() : glm::dvec2(0.0);
     glUniform2f(autobahnOrigin_, static_cast<float>(std::remainder(origin.x, autobahnRepeat)), static_cast<float>(origin.y));
@@ -1704,11 +1811,25 @@ void Renderer::render(const CarAsset& asset, const CarState& requestedCar, const
     } else if (!scene.menu) {
         glUniform1i(groundPass_, GL_TRUE);
         draw(ground_, groundModel, night, false);
+        if (oval || drag) glUniform1i(trackProp_,GL_TRUE);
+        if (oval) {
+            glUniform1i(groundPass_,GL_FALSE);
+            for (const auto& part : ovalMeshes_) draw(part,trackModel,night,false);
+        }
         if (drag) {
             glUniform1i(groundPass_, GL_FALSE);
-            for (const auto& part : dragMeshes_[0]) draw(part,dragModel,night,false);
+            for (const auto& part : dragMeshes_[0]) draw(part,trackModel,night,false);
+            glUniform1i(poster_,GL_TRUE);
+            dragway::boards([&](unsigned index,const glm::mat4& pose) {
+                draw(posterMeshes_[index],trackModel*pose,night,false);
+            });
+            glUniform1i(poster_,GL_FALSE);
             if (scene.dragSignal >= 1 && scene.dragSignal <= 5)
-                for (const auto& part : dragMeshes_[scene.dragSignal]) draw(part,dragModel,night,false);
+                for (const auto& part : dragMeshes_[scene.dragSignal]) draw(part,trackModel,night,false);
+        }
+        if (oval || drag) {
+            glUniform1i(trackProp_,GL_FALSE);
+            if (!traced) for (const auto& part : flagMeshes_) draw(part,trackModel,night,false);
         }
         if (!traced) {
             effects.renderMarks(viewProjection);
@@ -1740,12 +1861,15 @@ void Renderer::render(const CarAsset& asset, const CarState& requestedCar, const
     }
 
     drawOpaque([&](const MeshBuffer& mesh, const glm::mat4& model, const CarState& state, const VehiclePose& pose) {
+        if (ghostFade > 0 && &state == secondaryCar) glUniform1f(ghostFade_,ghostFade);
         draw(mesh, model, night, state.brakeLights, 0, 0, state.setup.paint.x >= 0 ? &pose.paint : nullptr);
     });
 
+    if (ghostFade > 0) glUniform1f(ghostFade_,0.f);
     const auto drawGlass = [&]() {
         if (zone) drawZoneCharacters(true);
         vehicles([&](const Renderer& meshes,const CarState& state,const VehiclePose& pose) {
+            if (ghostFade > 0 && &state == secondaryCar) glUniform1f(ghostFade_,ghostFade);
             for (const auto& mesh : meshes.body_) {
                 if (mesh.surface().opacity >= 1 || !state.setup.shows(mesh.carPart())) continue;
                 draw(mesh,pose.body,night,state.brakeLights);
@@ -1756,11 +1880,17 @@ void Renderer::render(const CarAsset& asset, const CarState& requestedCar, const
                 }
             }
         });
+        if (ghostFade > 0) glUniform1f(ghostFade_,0.f);
     };
 
 #ifdef RACING_DXR
     if (traced) {
-        pathTracer_->composite();
+        tracer->composite();
+        // Keep the moving fabric depth-tested without rebuilding a DXR mesh every frame.
+        if (oval) {
+            glUseProgram(program_);
+            for (const auto& part : flagMeshes_) draw(part,trackModel,night,false);
+        }
         if (!scene.menu) effects.renderMarks(viewProjection);
         if (camp) drawGrass();
     } else
@@ -1789,7 +1919,7 @@ void Renderer::render(const CarAsset& asset, const CarState& requestedCar, const
     if (!scene.menu || scene.titleDrift) {
         effects.renderSmoke(viewProjection, view, eye, night);
         jetScreen = effects.renderJet(asset, car, bodyModel, viewProjection, eye, night);
-        if (secondaryCar && scene.secondEffects) {
+        if (secondaryCar && scene.secondEffects && ghostFade == 0) {
             scene.secondEffects->renderSmoke(viewProjection,view,eye,night);
             auto jet = scene.secondEffects->renderJet(secondAsset,*secondaryCar,secondPose.body,viewProjection,eye,night);
             if (jet.w > jetScreen.w) jetScreen = jet;
@@ -1810,5 +1940,5 @@ void Renderer::render(const CarAsset& asset, const CarState& requestedCar, const
         sunScreen = glm::vec3(glm::vec2(projectedSun) * (0.5f / projectedSun.w) + 0.5f, 1.0f);
     }
     post_.present(sunScreen, camera.speedEffect, scene.ripple, scene.menu, graphics_.bloom,
-                  graphics_.bloom ? jetScreen : glm::vec4(0.0f));
+                  graphics_.bloom ? jetScreen : glm::vec4(0.0f), scene.outputY);
 }

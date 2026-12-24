@@ -11,6 +11,8 @@ using V = glm::vec3;
 constexpr unsigned ink = 0x12212c, steel = 0x526371, concrete = 0xc7c3b6;
 constexpr unsigned cream = 0xfff3d5, orange = 0xff4d15, aqua = 0x00bcb8, glass = 0x25586c;
 
+inline V flagPole(int i,float side) { return {2.f+8.f*i,0,side*11.25f}; }
+
 // Five-column lettering for the gantries, distance signs and wall panels.
 inline std::array<int,7> glyph(char c) {
     switch (c) {
@@ -21,6 +23,11 @@ inline std::array<int,7> glyph(char c) {
     case 'G': return {15,16,16,23,17,17,15};
     case 'H': return {17,17,17,31,17,17,17};
     case 'I': return {31,4,4,4,4,4,31};
+    case 'C': return {15,16,16,16,16,16,15};
+    case 'K': return {17,18,20,24,20,18,17};
+    case 'L': return {16,16,16,16,16,16,31};
+    case 'O': return {14,17,17,17,17,17,14};
+    case 'U': return {17,17,17,17,17,17,14};
     case 'M': return {17,27,21,21,17,17,17};
     case 'N': return {17,25,25,21,19,19,17};
     case 'R': return {30,17,17,30,20,18,17};
@@ -40,8 +47,26 @@ inline std::array<int,7> glyph(char c) {
     }
 }
 
+template<class Face>
+void lettering(Face face,V center,V right,float s,std::string_view text,unsigned color) {
+    const V Y(0,1,0);
+    V start=center-right*((float(text.size())*6-1)*s*.5f)-Y*(3.5f*s);
+    for (char c:text) {
+        int row=7;
+        for (int bits:glyph(c)) {
+            --row;
+            for (int i=0;i<5;++i) if (bits & (16>>i)) {
+                int j=i;
+                while (i<4 && (bits & (8>>i))) ++i;
+                face(start+right*((j+row*.16f)*s)+Y*(row*s),right*((i-j+1)*s), (Y+.16f*right)*s,color);
+            }
+        }
+        start+=right*(6*s);
+    }
+}
+
 template<class Emit>
-void build(Emit emit) {
+void build(Emit emit,bool shared=false) {
     const V X(1,0,0), Y(0,1,0), Z(0,0,1);
     const auto face = [&](V p,V u,V v,unsigned color) {
         emit(p,p+u,p+u+v,p+v,color,0);
@@ -54,19 +79,7 @@ void build(Emit emit) {
         face(p,y,x,color); face(p+z,x,y,color);
     };
     const auto label = [&](V center,V right,float s,std::string_view text,unsigned color) {
-        V start=center-right*((float(text.size())*6-1)*s*.5f)-Y*(3.5f*s);
-        for (char c:text) {
-            int row=7;
-            for (int bits:glyph(c)) {
-                --row;
-                for (int i=0;i<5;++i) if (bits & (16>>i)) {
-                    int j=i;
-                    while (i<4 && (bits & (8>>i))) ++i;
-                    face(start+right*((j+row*.16f)*s)+Y*(row*s),right*((i-j+1)*s), (Y+.16f*right)*s,color);
-                }
-            }
-            start+=right*(6*s);
-        }
+        lettering(face,center,right,s,text,color);
     };
     const auto checks = [&](V p,V right,float size,int cols,int rows) {
         for (int i=0;i<cols;++i) for (int j=0;j<rows;++j)
@@ -90,16 +103,24 @@ void build(Emit emit) {
             for (int i=0;i<3;++i)
                 face({x-.53f,5.58f,side*6.15f+i*.39f-.66f},Z*.24f,Y*1.48f+Z*.57f,i==0?aqua:orange);
         }
-        label({x-.53f,6.32f,0},Z,.207f,finish?"FINISH":"RED MESA",cream);
+        if (finish) label({x-.53f,6.32f,0},Z,.207f,"FINISH",cream);
+        else {
+            label({x-.53f,6.68f,0},Z,.149f,"ORANGE AUTOS",cream);
+            label({x-.53f,5.72f,0},Z,.088f,"TEST TRACK",aqua);
+        }
     }
-    // Twin-column Christmas tree on the center island.
-    box({4.8f,.12f,0},{1.28f,.24f,1.12f},ink);
-    box({4.8f,1.84f,0},{.22f,3.6f,.22f},steel);
-    box({4.8f,2.41f,0},{.36f,2.9f,1.12f},ink);
+    // Move the lights onto the shoulders for full-width local racing.
     for (float side:{-1.f,1.f}) {
-        for (float h:{3.52f,3.72f}) box({4.59f,h,side*.25f},{.1f,.09f,.33f},cream);
+        const float x=shared?8.5f:4.8f, z=shared?side*8.63f:0.f;
+        if (shared || side<0) {
+            box({x,.12f,z},{1.28f,.24f,shared?.67f:1.12f},ink);
+            box({x,1.84f,z},{.22f,3.6f,.22f},steel);
+            box({x,2.41f,z},{.36f,2.9f,shared?.67f:1.12f},ink);
+        }
+        const float column=shared?z:side*.266f;
+        for (float h:{3.52f,3.72f}) box({x-.21f,h,column},{.1f,.09f,.33f},cream);
         for (int i=0;i<5;++i) {
-            V p{4.6f,3.18f-.48f*i,side*.266f};
+            V p{x-.2f,3.18f-.48f*i,column};
             for (int j=0;j<16;++j) {
                 const auto rim = [&](int k){float t=k*.39269908f;return V(0,std::sin(t),std::cos(t));};
                 V a=rim(j),b=rim(j+1);
@@ -118,7 +139,7 @@ void build(Emit emit) {
             float x=i*8.f;
             V p{x,.57f,side*9.095f};
             face(p-right*3.96f-Y*.42f,right*7.92f,Y*.84f,i%3==0?orange:ink);
-            if (i<12 || i>45) label(p-Z*(side*.02f),right,.083f,i%2?"DRAGWAY":"RED MESA",cream);
+            if (i<12 || i>45) label(p-Z*(side*.02f),right,.083f,i%2?"TEST TRACK":"ORANGE AUTOS",cream);
             else for (int j=0;j<4;++j) face(p-Z*(side*.02f)+right*(j*.55f-1.f)-Y*.34f,
                 right*.36f,Y*.68f+right*.38f,j==3?aqua:cream);
         }
@@ -156,10 +177,8 @@ void build(Emit emit) {
         }
         // Flags and orange cones in the braking zone.
         for (int i=0;i<10;++i) {
-            V p(2.f+10*i,0,side*11.25f);
+            V p=flagPole(i,side);
             box(p+Y*3.3f,{.065f,6.6f,.065f},steel);
-            face(p+Y*3.64f,Y*2.96f,X*1.32f+Z*.58f,i%2?aqua:orange);
-            face(p+Y*4.13f-Z*(side*.012f),Y*.27f,X*1.32f+Z*.58f,cream);
         }
         for(int i=0;i<19;++i) {
             V p(414.f+21*i,0,side*7.85f);
@@ -181,7 +200,7 @@ void build(Emit emit) {
         for(int j=0;j<=4;++j) box({-5.3f,y,12.f+j*2},{.13f,2.78f,.14f},ink);
     }
     box({2,10,16},{13,1.66f,.28f},ink);
-    label({2,10,15.83f},-X,.18f,"RED MESA",cream);
+    label({2,10,15.83f},-X,.16f,"ORANGE AUTOS",cream);
     box({812,.8f,0},{2,1.6f,19},ink);
     checks({810.97f,.08f,-9},Z,.72f,25,2);
 

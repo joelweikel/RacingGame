@@ -26,6 +26,9 @@ public:
     bool update(glm::vec3 before, glm::vec3 after, float dt);
     void recovered() { clean_ = false; }
     const LapTimes* times() const;
+    double elapsed() const { return elapsed_; }
+    bool running() const { return running_; }
+    bool clean() const { return clean_; }
 
 private:
     std::array<LapTimes, 2> records_{};

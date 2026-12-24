@@ -90,33 +90,87 @@ inline void garage(UiDraw& ui,const LocalGarage& g,Devices devices) {
     }
 }
 
-inline void maps(UiDraw& ui,const LocalGarage& g,Devices devices) {
+inline constexpr std::array localCourses{Course::DragStrip, Course::DustlineOval, Course::MmorpZone};
+inline UiBox courseRow(int i) { return {66,190+101.f*i,445,91}; }
+inline constexpr UiBox startButton{66,507,445,70};
+
+inline void maps(UiDraw& ui,const LocalGarage& g,Devices devices,Course selected) {
     ui.rect({0,0,1280,48},navy);
     center(ui,"LOCAL MULTIPLAYER     /     MAP SELECT",640,11,21,paper,display);
     ui.text("Choose a map",{68,85},72,navy,display);
-    ui.rounded({66,195,445,99},13,navy);
-    ui.rounded({66,195,9,99},4,accents[0]);
-    ui.text("Red Mesa Dragway",{93,206},42,paper,display);
-    ui.text("Quarter mile   /   Head-to-head",{95,257},20,soft);
+    constexpr std::array names{"Orange Autos Test Track","Dustline Oval","MMORP Zone"};
+    for(int i=0;i<3;++i) {
+        auto box=courseRow(i);
+        const bool active=selected==localCourses[i];
+        ui.rounded(box,12,active?accents[0]:navy);
+        ui.text(names[i],{90,box.y+7},i?39:34,paper,display);
+        ui.text(i?"Time trial   /   Split screen":"Quarter mile   /   Head-to-head",
+                {92,box.y+54},20,active?paper:soft);
+    }
     for(int i=0;i<2;++i) {
-        const float y=337+78.f*i;
-        ui.rounded({66,y,445,68},10,navy);
-        ui.rounded({80,y+12,58,44},7,accents[i]);
-        center(ui,i?"P2":"P1",109,y+16,31,paper,display);
-        ui.text(carSpec(g.players[i].model).name,{154,y+11},34,paper,display);
-        ui.circle({474,y+34},14,Color(glm::vec3(g.players[i].setup.paint)/255.f,1));
+        const float x=540+343.f*i;
+        ui.rounded({x,108,331,65},10,navy);
+        ui.rounded({x+11,119,57,43},7,accents[i]);
+        center(ui,i?"P2":"P1",x+39,123,30,paper,display);
+        ui.text(carSpec(g.players[i].model).name,{x+80,122},29,paper,display);
+        ui.circle({x+302,140},13,Color(glm::vec3(g.players[i].setup.paint)/255.f,1));
     }
     ui.rounded({540,191,674,386},14,navy);
-    ui.mapPreview({549,199,656,369},Course::DragStrip);
-    ui.rounded({66,507,445,70},10,accents[0]);
+    ui.mapPreview({549,199,656,369},selected);
+    ui.rounded(startButton,10,navy);
     center(ui,!devices.online[0]||!devices.online[1]?"Reconnect controller":devices.keyboard?
-           "Enter    Start race":"A    Start race",288,521,35,paper,display);
+           "Enter    Start":"A    Start",288,521,35,paper,display);
     ui.text(devices.keyboard?"Esc   Back to garage":"B   Back to garage",{68,633},23,navy);
+    if(selected!=Course::DragStrip)
+        center(ui,"Cross the line to start timing. Cars pass through each other.",877,633,20,navy);
+}
+
+inline std::string number(float value,bool speed=false) {
+    if (value<0) return "--";
+    char text[32];
+    std::snprintf(text,sizeof text,speed?"%.1f MPH":"%.3f s",value);
+    return text;
+}
+
+inline void results(UiDraw& ui,const LocalGarage& garage,const LocalSession& session,Devices devices) {
+    using Phase=DragRace::Phase;
+    const int winner=session.winner();
+    ui.rect(ui.viewportBounds(),{.014f,.025f,.05f,.68f});
+    ui.rounded({112,63,1056,592},18,navy);
+    center(ui,"ORANGE AUTOS TEST TRACK     /     QUARTER MILE",640,89,21,soft);
+    center(ui,winner==3?"NO FINISH":winner==2?"DEAD HEAT":winner?"PLAYER 2 WINS":"PLAYER 1 WINS",
+           640,116,62,paper,display);
+    constexpr std::array labels{"Total time","1/4 mile","Reaction","0-60 MPH","1/8 mile","Finish speed"};
+    for(int row=0;row<int(labels.size());++row) {
+        const float y=288+46.f*row;
+        if(!(row%2)) ui.rounded({145,y,990,45},6,{.09f,.13f,.19f,1});
+        ui.text(labels[row],{168,y+8},23,row?soft:green);
+    }
+    for(int col=0;col<2;++col) {
+        const int i=winner==1?1-col:col;
+        const auto& lane=session.lanes[i];
+        const float x=570+373.f*col;
+        const bool finished=lane.phase==Phase::Finished;
+        const char* place=lane.timedOut?"DNF":!finished?"FALSE START":col && winner!=2?"2ND":"1ST";
+        ui.rounded({x-171,201,342,75},9,accents[i]);
+        center(ui,std::string(place)+(i?"    /    P2":"    /    P1"),x,206,29,paper,display);
+        center(ui,carSpec(garage.players[i].model).name,x,243,20,paper);
+        const float values[]={finished?lane.total():-1.f,finished?lane.elapsedTime:-1.f,
+                              lane.reaction,lane.zeroToSixty,lane.eighthMile,finished?lane.trapMph:-1.f};
+        for(int row=0;row<int(labels.size());++row)
+            center(ui,number(values[row],row==5),x,293+46.f*row,28,row?paper:green,display);
+    }
+    const bool both=session.lanes[0].phase==Phase::Finished && session.lanes[1].phase==Phase::Finished;
+    if(both && winner!=2)
+        center(ui,"Winning margin   "+number(std::abs(session.lanes[0].total()-session.lanes[1].total())),640,573,21,green);
+    else center(ui,"Total time includes reaction time",640,573,20,soft);
+    center(ui,!devices.online[0]||!devices.online[1]?"Reconnect controller":
+           devices.keyboard?"Enter   Rematch          Esc   Pause":"A   Rematch          +   Pause",640,610,20,paper);
 }
 
 inline void race(UiDraw& ui,const LocalGarage& g,const LocalSession& session,Devices devices,
                  const std::array<std::string,2>& stage,const std::array<std::string,2>& reverse) {
-    const auto winner=session.winner();
+    if(session.winner()>=0) return results(ui,g,session,devices);
     for(int i=0;i<2;++i) {
         float x=i?890.f:28.f;
         const auto& car=session.players[i];
@@ -150,14 +204,15 @@ inline void race(UiDraw& ui,const LocalGarage& g,const LocalSession& session,Dev
     const float lead=session.players[0].position.x-session.players[1].position.x;
     std::string title;
     if(disconnected) title="RACE PAUSED";
-    else if(winner>=0) title=winner==3?"NO FINISH":winner==2?"DEAD HEAT":winner?"P2 WINS":"P1 WINS";
+    else if(session.lanes[0].phase==DragRace::Phase::Finished) title="P1 FINISHED";
+    else if(session.lanes[1].phase==DragRace::Phase::Finished) title="P2 FINISHED";
     else if(signal==0) title="STAGE BOTH CARS";
     else if(signal<4) title="HOLD FOR GREEN";
     else if(std::abs(lead)<1) title="GO!";
     else title=std::string(lead>0?"P1":"P2")+"   +"+std::to_string(std::lround(std::abs(lead)))+" M";
     ui.rounded({437,596,406,98},11,navy);
-    center(ui,title,640,605,38,winner==0||winner==1?accents[winner]:signal==4?green:paper,display);
-    center(ui,disconnected?"Reconnect controller to continue":winner>=0?(devices.keyboard?"Enter   Rematch      Esc   Pause":"A   Rematch      +   Pause"):
-           (devices.keyboard?"Red Mesa Dragway     /     Esc   Pause":"Red Mesa Dragway     /     +   Pause"),640,656,17,soft);
+    center(ui,title,640,605,38,signal==4?green:paper,display);
+    center(ui,disconnected?"Reconnect controller to continue":
+           (devices.keyboard?"Orange Autos Test Track     /     Esc   Pause":"Orange Autos Test Track     /     +   Pause"),640,656,17,soft);
 }
 } // namespace localUi

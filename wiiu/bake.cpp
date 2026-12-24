@@ -1,4 +1,5 @@
 #include "car.hpp"
+#include "track_posters.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <cmath>
@@ -151,6 +152,42 @@ struct MeshWriter {
     }
 };
 
+// GX2 uses vertex colour for track geometry. Bake each print once and
+// draw its indexed grid at the corresponding roadside location.
+void bakePosters(MeshWriter& mesh)
+{
+    FILE* out=std::fopen("build/wiiu/posters.inc","w");
+    if (!out) throw std::runtime_error("Cannot write poster ranges");
+    for (auto name : dragway::posters) {
+        const auto image=loadTrackPoster(std::filesystem::path("assets")/name);
+        const float aspect=float(image->width)/image->height;
+        const auto size=dragway::posterSize(aspect);
+        constexpr int cols=160;
+        const int rows=std::lround(cols/aspect);
+        for (int y=0;y<rows;++y) for (int x=0;x<cols;++x) {
+            glm::vec3 rgb(0);
+            int samples=0;
+            for(int j=y*image->height/rows;j<(y+1)*image->height/rows;++j)
+                for(int i=x*image->width/cols;i<(x+1)*image->width/cols;++i) {
+                    const auto* p=&image->rgba[(j*image->width+i)*4];
+                    rgb+=glm::mix(glm::vec3(255),glm::vec3(p[0],p[1],p[2]),p[3]/255.f);
+                    ++samples;
+                }
+            rgb/=255.f*samples;
+            mesh.vertices.insert(mesh.vertices.end(),{size.x*(x/float(cols-1)-.5f),
+                size.y*(1-y/float(rows-1)),0.f,1.f,rgb.r,rgb.g,rgb.b,1.f});
+            if(x && y) {
+                const unsigned k=y*cols+x;
+                mesh.indices.insert(mesh.indices.end(),{k-cols-1,k-1,k,k-cols-1,k,k-cols});
+            }
+        }
+        std::fprintf(out,"{%.8ff,",aspect);
+        mesh.finish(out,"");
+        std::fputs("},\n",out);
+    }
+    if(std::fclose(out)) throw std::runtime_error("Cannot save poster ranges");
+}
+
 #include "bake_sky.hpp"
 
 // Convert the stock GLB meshes to small overhead sprites and export the exact
@@ -264,5 +301,6 @@ int main()
         mesh.finish(ranges,"");
         std::fputs(",\n",ranges);
     }
+    bakePosters(mesh);
     return std::fclose(ranges)!=0;
 }

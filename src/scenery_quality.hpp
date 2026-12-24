@@ -32,6 +32,7 @@ struct SceneryQuality {
     int shadowResolution;
     float shadowExtent;
     float distantShadowExtent;
+    bool detailedTrack = false;
 };
 
 SceneryQuality sceneryQuality(QualityLevel preset = QualityLevel::Automatic,

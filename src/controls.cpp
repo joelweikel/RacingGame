@@ -381,6 +381,13 @@ bool Controls::gamepadBackHeld() const
     return joystick_ >= 0 && pad_.buttons[GLFW_GAMEPAD_BUTTON_B] == GLFW_PRESS;
 }
 
+glm::vec2 Controls::localLook(int player) const
+{
+    const auto& values = localValues_[player];
+    return {values[index(Action::LookRight)] - values[index(Action::LookLeft)],
+            values[index(Action::LookDown)] - values[index(Action::LookUp)]};
+}
+
 glm::vec2 Controls::look() const
 {
     return {values_[index(Action::LookRight)] - values_[index(Action::LookLeft)],

@@ -14,6 +14,7 @@ struct PathInstance {
     glm::vec3 emission{0.0f};
     unsigned kind = 0;
     unsigned movingSlot = 0;
+    bool ghost = false;
 };
 
 struct PathView {
@@ -32,11 +33,13 @@ struct PathView {
     bool studio = false;
     unsigned samples = 1;
     CarSetup setup;
+    float ghostCoverage = 1.f;
+    bool detailedTrack = false;
 };
 
 class PathTracer {
 public:
-    static std::shared_ptr<PathTracer> acquire();
+    static std::shared_ptr<PathTracer> acquire(bool secondView);
     static bool available();
     ~PathTracer();
 

@@ -53,6 +53,7 @@ public:
     bool secondGamepadConnected() const { return secondJoystick_ >= 0; }
     bool gamepadConnected() const { return joystick_ >= 0; }
     glm::vec2 look() const;
+    glm::vec2 localLook(int player) const;
     bool justPressed(Action action) const;
     bool usingGamepad() const { return gamepadActive_; }
     bool gamepadBackHeld() const;

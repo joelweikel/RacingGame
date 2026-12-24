@@ -65,7 +65,7 @@ public:
                        float time, bool night, float resolutionScale, int steps, float viewDistance);
     void renderZoneClouds(const glm::mat4& clipToWorld, const glm::vec3& eye, float time, float scale, int steps);
     void present(const glm::vec3& sunScreen, float speedEffect, const glm::vec3& ripple, bool menu, bool bloom,
-                 const glm::vec4& jetScreen = glm::vec4(0.0f));
+                 const glm::vec4& jetScreen = glm::vec4(0.0f), int outputY = 0);
 
 private:
     void resize(int width, int height);

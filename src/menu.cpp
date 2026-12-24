@@ -366,7 +366,7 @@ std::string_view courseName(Course course)
     case Course::MmorpZone: return "MMORP Zone";
     case Course::DerelictCamp: return "Derelict Camp";
     case Course::DustlineOval: return "Dustline Oval";
-    case Course::DragStrip: return "Red Mesa Dragway";
+    case Course::DragStrip: return "Orange Autos Test Track";
     default: return "Test Grid";
     }
 }
@@ -469,7 +469,7 @@ int Menu::count() const
     case Screen::Main: return 3;
     case Screen::Cars: return static_cast<int>(cars_.size());
     case Screen::Garage: return garageContinue + 1;
-    case Screen::Maps: return multiplayer_ ? 1 : static_cast<int>(courses.size());
+    case Screen::Maps: return multiplayer_ ? int(localUi::localCourses.size()) : static_cast<int>(courses.size());
     case Screen::Pause: return 4;
     default: return 0;
     }
@@ -551,9 +551,16 @@ void Menu::update(Controls& controls, glm::vec2 cursor, float dt)
         if (input.back || controls.localMenu(1).back || (input.click && UiBox{62,615,285,66}.contains(cursor))) {
             for (auto& p : local.players) p.ready = false;
             open(Screen::LocalGarage);
-        } else if ((input.confirm || (input.click && UiBox{66,507,445,70}.contains(cursor))) &&
+        } else if ((controls.localMenu(0).confirm || (input.click && localUi::startButton.contains(cursor))) &&
                    controls.localP1Connected() && controls.localP2Connected()) {
-            transition(Screen::Drive, mapStartButton.center());
+            transition(Screen::Drive, localUi::startButton.center());
+        } else {
+            const auto& nav = controls.localMenu(0);
+            const int count = int(localUi::localCourses.size());
+            focus_ = (focus_ + count + int(nav.down || nav.right) - int(nav.up || nav.left)) % count;
+            for (int i=0; i<count; ++i)
+                if (input.click && localUi::courseRow(i).contains(cursor)) focus_ = i;
+            course_ = localUi::localCourses[focus_];
         }
         return;
     }
@@ -571,7 +578,7 @@ void Menu::update(Controls& controls, glm::vec2 cursor, float dt)
         return;
     }
     if (screen_ == Screen::Drive) {
-        if (controls.justPressed(Action::Pause)) open(Screen::Pause);
+        if (controls.justPressed(Action::Pause) || (multiplayer_ && controls.localPressed(1,Action::Pause))) open(Screen::Pause);
         return;
     }
     if (screen_ == Screen::Splash) {
@@ -1038,7 +1045,7 @@ void Menu::draw(UiDraw& ui, const Controls& controls) const
 {
     if (screen_ == Screen::Drive) return;
     if (screen_ == Screen::LocalGarage) return localUi::garage(ui,local,devices(controls));
-    if (multiplayer_ && screen_ == Screen::Maps) return localUi::maps(ui,local,devices(controls));
+    if (multiplayer_ && screen_ == Screen::Maps) return localUi::maps(ui,local,devices(controls),course_);
     const bool pad = controls.usingGamepad();
     const auto model = displayedCar();
     const auto& spec = carSpec(model);
@@ -1079,7 +1086,7 @@ void Menu::draw(UiDraw& ui, const Controls& controls) const
                 const float enter = std::clamp(1.0f - (time_ - entered_ - i * 0.035f) * 4.5f, 0.0f, 1.0f);
                 box.x -= enter * enter * 46.0f;
                 button(ui, box, names[i], focus_ == i, time_, icons[i], i == 1
-                    ? (controls.gamepadConnected() ? "2 players  /  Drag race" : "Connect a controller") : "",
+                    ? (controls.gamepadConnected() ? "Drag race  /  Time trials" : "Connect a controller") : "",
                     i == 0 ? press : 0.0f);
             }
             panel(ui, {854, 552, 346, 78});
@@ -1132,7 +1139,7 @@ void Menu::draw(UiDraw& ui, const Controls& controls) const
     if (mapStartOpen_) {
         ui.scrim({0.016f, 0.023f, 0.033f, 0.76f});
         panel(ui, mapOverlay, 24);
-        ui.text(courseName(course_), {356, 106}, 59, white, italic);
+        ui.text(courseName(course_), {356, 106}, course_==Course::DragStrip?49:59, white, italic);
         ui.mapPreview(mapOverlayPhoto, course_);
         const bool freeDrive = course_ == Course::DerelictCamp || course_ == Course::Autobahn;
         button(ui, mapCancelButton, "Cancel", !mapStartFocused_, time_, Icon::Exit, pad ? "B" : "Esc");

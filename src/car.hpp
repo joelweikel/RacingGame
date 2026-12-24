@@ -138,6 +138,7 @@ float engineHorsepower(float rpm, float torque);
 float peakHorsepower(const EngineSpec& engine);
 inline constexpr float intakeTorqueMultiplier = 1.03f;
 std::vector<CarModel> availableCars(const std::filesystem::path& assets);
+std::shared_ptr<const MeshPart::Image> loadTrackPoster(const std::filesystem::path& path);
 CarAsset loadCar(const std::filesystem::path& path, CarModel model = CarModel::SlimRider);
 CarAsset loadGameCar(const std::filesystem::path& assets, CarModel model);
 std::array<std::vector<MeshPart>, 3> loadZoneCharacters(const std::filesystem::path& path);

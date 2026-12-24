@@ -4,7 +4,7 @@ A WIP multiplayer party racing game set in the MMORP universe. Planned targets a
 
 [Play in your browser](https://joelweikel.github.io/RacingGame/) or get the Windows build from [GitHub Releases](https://github.com/joelweikel/RacingGame/releases). On Windows, extract the ZIP and run `RacingGame.exe` with the included `assets` folder beside it.
 
-The car and track screenshots below were captured on Windows with DXR path tracing at **4 samples per pixel**.
+The four car portraits below were captured on Windows with DXR path tracing at **4 samples per pixel**.
 
 <img src="screenshots/maelstrom.png" alt="Joeltech Maelstrom staging a launch on Dustline Oval with a blue turbine plume" width="49%">
 <img src="screenshots/gale.png" alt="Blue Joeltech Gale on Dustline Oval with the splitter and rear wing equipped" width="49%">
@@ -25,9 +25,13 @@ Choose a car under **Play** to open its garage. The RGB sliders adjust the body 
 
 Choose **Multiplayer** with two controllers connected, or use the keyboard for Player 1 and one controller for Player 2. On Wii U, use the GamePad for Player 1 and a Pro Controller for Player 2.
 
-Both drivers can choose cars, adjust paint and fit parts at the same time. Use Up and Down to select a row and Left and Right to change it. Press Up from **Car** to jump to **Ready**, then confirm with **A** or **Enter**. Once both drivers are ready, Player 1 starts **Red Mesa Dragway**, the only multiplayer course. Either player can go back to the garage from map selection.
+Both drivers can choose cars, adjust paint and fit parts at the same time. Use Up and Down to select a row and Left and Right to change it. Press Up from **Car** to jump to **Ready**, then confirm with **A** or **Enter**. Once both drivers are ready, Player 1 selects the course and confirms to start. Either player can go back to the garage from map selection.
 
-Hold accelerate and reverse together to stage both cars. Release reverse on green and stay in your lane. The first valid finish wins, and the second driver can still record a time. Player 1 can press **Enter** or **A** after the result for a rematch.
+On Windows and in the browser, choose **Dustline Oval** or **MMORP Zone** for split-screen time trials. Player 1 drives on top and Player 2 on the bottom. Cars pass through each other. Cross the line to start your clock and follow the course through every checkpoint. Each lap shows the difference from your previous session best in seconds. A negative time means you improved. Recoveries invalidate the lap. Reset car restarts only your run and keeps your records. Restart in the pause menu clears both drivers' session times.
+
+On supported Windows GPUs, the Path tracing setting applies to both split-screen views. Overlapping cars fade into a dithered silhouette in each driver's view. The shared garage and drag race use raster rendering.
+
+On **Orange Autos Test Track**, hold accelerate and reverse together to stage both cars. Release reverse on green. In multiplayer you can use the full width of the strip and bump the other car. Each car brakes automatically after crossing the finish. Once both runs end, the results rank drivers by reaction time plus quarter-mile time and show 0–60 mph, eighth-mile time, and finish speed. Unfinished runs time out 60 seconds after green. Player 1 can press **Enter** or **A** after the result for a rematch.
 
 ## Car customization
 
@@ -43,13 +47,21 @@ Click **Drive mode** in the HUD, press **V**, or click the right stick to cycle 
 
 In Derelict Camp, aim a nearby exhaust outlet at the grass to see it bend. Gasoline cars spit flames on high-RPM shifts under throttle. Floor the diesel from low boost to roll coal, and watch the boost gauge as the turbo spools.
 
-## Red Mesa Dragway
+## Dustline Oval
 
-Choose **Play** and select **Red Mesa Dragway** for a solo quarter-mile run. Hold Accelerate and Reverse together to stage. Keep both held through the three amber lights, then release Reverse on green. With default keyboard controls, hold **W + S**, release **S**, and press **R** to retry. An early release or leaving your lane invalidates the run.
+Four gaps in the outer wall lead onto the sand. Look for teal and white posts near both ends of each straight. Enter through the same gaps to get back on track. Follow the checkpoints in order for a timed lap.
 
-The timer shows your reaction to green separately from your elapsed time over 402.336 m. At the finish it locks in both times and your speed. This course uses the raster renderer.
+On Windows and in the browser, the High graphics preset adds asphalt aggregate, tire wear, sand ripples and textured trackside surfaces to both desert tracks.
 
-![Gale staged at the Red Mesa Dragway starting lights](screenshots/red-mesa-dragway.png)
+![Gale at the Dustline Oval starting gantry](screenshots/dustline.png)
+
+## Orange Autos Test Track
+
+Choose **Play** and select **Orange Autos Test Track** for a solo quarter-mile run. Hold Accelerate and Reverse together to stage. Keep both held through the three amber lights, then release Reverse on green. With default keyboard controls, hold **W + S**, release **S**, and press **R** to retry. An early release or leaving your lane invalidates the run.
+
+The timer shows your reaction to green separately from your elapsed time over 402.336 m. At the finish the car brakes automatically and the timer locks in both times, your 0–60 mph time and finish speed. This course uses the raster renderer.
+
+![Gale staged at the Orange Autos Test Track starting lights](screenshots/orange-autos.png)
 
 ## MMORP Zone
 

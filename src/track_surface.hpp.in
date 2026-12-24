@@ -1,0 +1,3 @@
+constexpr const char* trackSurface = R"glsl(
+@track_code@
+)glsl";

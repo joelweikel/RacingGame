@@ -64,7 +64,7 @@ void menuOverlay(UiDraw& u,const Garage& g){
         button(0,327,72,"Play");
         button(1,415,72,"Garage");
         button(2,503,72,"Controls");
-        button(3,591,72,"Multiplayer","Red Mesa Dragway");
+        button(3,591,72,"Multiplayer","Drag race");
     }else if(page==Page::Cars){
         for(int i=0;i<int(carModelCount);i++)
             button(i,174+92*i,76,carSpec(cars[i].model).name.data(),i==0||i==3?"Joeltech":"Slim Motorsports");

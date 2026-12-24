@@ -8,7 +8,7 @@ struct ChaseCamera {
     float recenterDelay = 0.0f;
     float speedEffect = 0.0f;
     float vibrationPhase = 0.0f;
-    bool offsetForJet = true;
+    bool offsetForJet = false;
 
     void orbit(const glm::vec2& delta);
     void update(const glm::vec2& mouseDelta, bool looking, float dt);

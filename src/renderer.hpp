@@ -8,6 +8,7 @@
 #include "tire_effects.hpp"
 #include "vehicle_lights.hpp"
 #include "local_session.hpp"
+#include "track_posters.hpp"
 
 #include "graphics.hpp"
 
@@ -28,6 +29,8 @@ struct SceneView {
     glm::vec3 ripple{0.0f, 0.0f, -1.0f};
     const CampWorld* camp = nullptr;
     const std::array<std::vector<MeshPart>, 3>* zoneCharacters = nullptr;
+    int splitDriver = -1;
+    int outputY = 0;
     const LocalSession* localSession = nullptr;
     const CarAsset* secondAsset = nullptr;
     const Renderer* secondRenderer = nullptr;
@@ -62,6 +65,7 @@ private:
         MeshBuffer& operator=(const MeshBuffer&) = delete;
         MeshBuffer(MeshBuffer&& other) noexcept;
 
+        void streamVertices(const MeshPart& mesh);
         void draw() const;
         void drawInstances(GLuint buffer, GLsizei count) const;
         const Surface& surface() const { return surface_; }
@@ -99,14 +103,21 @@ private:
     std::vector<MeshBuffer> caliper_;
     std::unique_ptr<MeshBuffer> zoneRoad_;
     std::array<std::vector<MeshBuffer>, 3> zoneCharacters_;
-    std::filesystem::path slimWalkAsset_;
+    std::filesystem::path assetDirectory_, slimWalkAsset_;
     std::array<std::vector<MeshBuffer>, slimWalkFrameCount> slimWalk_;
     MeshBuffer ground_;
+    std::vector<MeshBuffer> ovalMeshes_, flagMeshes_;
+    Course flagCourse_ = Course::TestGrid;
+    std::vector<MeshBuffer> posterMeshes_;
+    std::array<float,dragway::posters.size()> posterAspects_{};
+    GLint poster_ = -1;
+    bool sharedStrip_ = false;
+    GLint sharedStripUniform_ = -1;
     std::array<std::vector<MeshBuffer>,6> dragMeshes_;
     std::unique_ptr<CampRender> camp_;
     GraphicsSettings graphics_;
 #ifdef RACING_DXR
-    std::shared_ptr<PathTracer> pathTracer_;
+    std::array<std::shared_ptr<PathTracer>,2> pathTracers_;
     bool pathTracingActive_ = false;
 #endif
     SceneryQuality quality_;
@@ -120,7 +131,8 @@ private:
     GLint model_ = -1;
     GLint instanced_ = -1;
     GLint textured_ = -1;
-    GLint alphaMask_ = -1;
+    GLint detailedTrack_ = -1, trackProp_ = -1;
+    GLint alphaMask_ = -1, ghostFade_ = -1;
     GLint viewProjection_ = -1;
     GLint color_ = -1;
     GLint receivesVehicleLights_ = -1;

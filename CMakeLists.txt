@@ -27,6 +27,11 @@ add_executable(RacingGame
     src/audio.cpp src/engine_sound.cpp src/controls.cpp src/menu.cpp src/ui_draw.cpp src/camp.cpp
     src/grass_renderer.cpp src/camp_trees.cpp src/scenery_quality.cpp src/mmorp_zone.cpp src/lap_timer.cpp src/lap_storage.cpp)
 target_compile_features(RacingGame PRIVATE cxx_std_17)
+set(track_shader "${CMAKE_CURRENT_SOURCE_DIR}/src/track_surface.glsl")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${track_shader}")
+file(READ "${track_shader}" track_code)
+configure_file(src/track_surface.hpp.in track_surface.hpp @ONLY)
+target_include_directories(RacingGame PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(RacingGame SYSTEM PRIVATE "${cgltf_SOURCE_DIR}" "${stb_SOURCE_DIR}" "${miniaudio_SOURCE_DIR}")
 target_link_libraries(RacingGame PRIVATE glm::glm nlohmann_json::nlohmann_json)
 set_target_properties(RacingGame PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/$<CONFIG>")
@@ -35,7 +40,13 @@ set(car_asset "${CMAKE_CURRENT_SOURCE_DIR}/assets/cars.glb")
 file(GLOB gale_asset CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/gale.glb")
 set(ui_assets
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/map-previews.jpg"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/red-mesa.jpg"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/orange-autos.jpg"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/poster-A4.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/poster-Club.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/poster-dax.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/poster-MMORP3.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/poster-President.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/dustline.jpg"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/Barlow-SemiBold.ttf"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/BarlowCondensed-ExtraBoldItalic.ttf"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/Barlow-OFL.txt"
@@ -89,7 +100,7 @@ if(WIN32)
                 add_custom_command(OUTPUT "${bytecode}"
                     COMMAND "${RACING_DXC}" -T cs_6_6 -E ${pass} -HV 2021 -WX
                         -Fh "${bytecode}" -Vn path${pass} "${path_shader}"
-                    DEPENDS "${path_shader}" VERBATIM)
+                    DEPENDS "${path_shader}" "${track_shader}" VERBATIM)
                 target_sources(RacingGame PRIVATE "${bytecode}")
             endforeach()
             target_sources(RacingGame PRIVATE src/path_tracing.cpp)

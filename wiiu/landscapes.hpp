@@ -1,12 +1,18 @@
 #pragma once
 #include <map>
 #include <cmath>
-#include "../src/drag_strip.hpp"
+#include "../src/track_posters.hpp"
 
 struct Landscapes {
     using V=glm::vec3;
     std::array<Geometry,6> dragMeshes;
 
+    struct Print { float aspect; MeshRange mesh; };
+    static constexpr Print prints[]={
+#include "posters.inc"
+    };
+    static_assert(std::size(prints)==dragway::posters.size());
+    bool sharedStrip=false;
     void buildDrag()
     {
         auto& road=dragMeshes[0];
@@ -18,7 +24,7 @@ struct Landscapes {
         for(float s:{-1.f,1.f}) {
             strip(s*7.8f,s*8.f,.012f,0xfff3dc);
             strip(s*8.f,s*9.3f,.012f,dragway::orange);
-            strip(s*.12f,s*.24f,.012f,0xffc039);
+            if(!sharedStrip) strip(s*.12f,s*.24f,.012f,0xffc039);
             for(float tire:{3.2f,4.8f})strip(s*(tire-.25f),s*(tire+.25f),.01f,0x24252b,-45,100);
         }
         strip(-8,8,.024f,dragway::cream,-.12f,.12f);
@@ -29,7 +35,10 @@ struct Landscapes {
             auto n=glm::normalize(glm::cross(b-a,c-a));
             const float light=.64f+.36f*std::abs(glm::dot(n,V(-.55f,.70f,-.45f)));
             dragMeshes[group].quad(a,b,c,d,rgb,group?1.f:light*(night?.46f:1.f));
-        });
+        },sharedStrip);
+        std::array<float,dragway::posters.size()> aspects{};
+        for(unsigned i=0;i<aspects.size();++i) aspects[i]=prints[i].aspect;
+        dragway::frames(road,aspects);
         for(auto& mesh:dragMeshes)mesh.upload();
     }
     static V zoneFog(V rgb,V delta,float height)
@@ -305,7 +314,8 @@ struct Landscapes {
 
     void update(const Race& race,V eye,const glm::mat4& clip)
     {
-        if(loaded!=race.course() || night!=race.night) {
+        if(loaded!=race.course() || night!=race.night || sharedStrip!=race.local.active) {
+            sharedStrip=race.local.active;
             night=race.night;
             tiles.clear();
             dragMeshes={};
@@ -451,6 +461,11 @@ struct Landscapes {
             if(blur)return;
             // The GX2 car transform already brings the wheel contact patches to Y=0.
             dragMeshes[0].draw(vp);
+            dragway::boards([&](unsigned index,const glm::mat4& pose) {
+                const auto clip=vp*(pose[3]+pose[1]*3.f);
+                if(clip.w>0 && std::abs(clip.x)<clip.w+10.f)
+                    drawMesh(prints[index].mesh,vp*pose);
+            });
             if(race.dragSignal())dragMeshes[race.dragSignal()].draw(vp);
         } else if(race.course()==Course::TestGrid) {
             const auto& surface=race.night?nightGrid:grid;

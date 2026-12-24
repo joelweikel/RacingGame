@@ -1,4 +1,5 @@
 #include "driving.hpp"
+#include "dustline.hpp"
 #include "mmorp_zone.hpp"
 #include "camp.hpp"
 
@@ -6,6 +7,7 @@
 #include <cmath>
 #include <iterator>
 #include <utility>
+#include <vector>
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -454,6 +456,58 @@ CarAsset::Exhaust transformExhaust(const CarAsset::Exhaust& outlet, const glm::m
             glm::normalize(glm::mat3(body) * outlet.direction)};
 }
 
+namespace {
+// Use the exact rendered segments, including the exposed ends at sand exits.
+void collideOval(CarState& car, const CarAsset& asset, glm::vec3 from)
+{
+    using namespace dustline;
+    struct Rail { glm::vec3 a, delta; float inverseLengthSquared, radius; };
+    static const auto rails = [] {
+        std::vector<Rail> list;
+        const auto append = [&](glm::vec3 a, glm::vec3 b, float radius) {
+            const auto d = b-a;
+            list.push_back({a,d,1.f/glm::dot(d,d),radius});
+        };
+        for (float edge : {outer,inner}) {
+            for (int i=0; i<count; ++i) {
+                if (!opening(i,edge))
+                    append(road(i*step,edge,0),road((i+1)*step,edge,0),.12f);
+            }
+        }
+        for (float z : {-7.f,7.f}) append({start,0,z},{start+.65f,0,z},.36f);
+        return list;
+    }();
+    const float radius = glm::clamp(std::abs(asset.hubs[0].z)+.18f,.86f,1.12f);
+    const auto axis = forward(car.heading);
+    // Advance by less than one contact radius, even at turbine speeds.
+    const int steps = std::max(1,int(std::ceil(glm::distance(from,car.position)/.65f)));
+    const auto travel = (car.position-from)/float(steps);
+    car.position = from;
+    for (int n=0;n<steps;++n) {
+        car.position += travel;
+        for (const auto& rail : rails) {
+            if (std::abs(car.position.x-rail.a.x)>6.f || std::abs(car.position.z-rail.a.z)>6.f) continue;
+            for (float offset : {asset.hubs[0].x,0.f,asset.hubs[2].x}) {
+                const auto relative = car.position+axis*offset-rail.a;
+                const float t = glm::clamp(glm::dot(relative,rail.delta)*rail.inverseLengthSquared,0.f,1.f);
+                const auto delta = relative-rail.delta*t;
+                const float d2 = glm::dot(delta,delta);
+                const float limit = radius+rail.radius;
+                if (d2>=limit*limit || d2<1.e-10f) continue;
+                const float d = std::sqrt(d2);
+                const auto normal = delta/d;
+                car.position += normal*(limit-d);
+                const float approach = glm::dot(car.velocity,normal);
+                if (approach<0) {
+                    car.velocity -= 1.12f*approach*normal;
+                    car.yawRate *= .85f;
+                }
+            }
+        }
+    }
+}
+} // namespace
+
 void drive(CarState& car, const CarAsset& asset, const DriveInput& input, float dt, const CampWorld* camp, Course course)
 {
     const bool zone = course == Course::MmorpZone;
@@ -693,12 +747,15 @@ void drive(CarState& car, const CarAsset& asset, const DriveInput& input, float 
         car.velocity = glm::vec3(0.0f);
         car.yawRate = 0.0f;
     }
+    const auto previousPosition = car.position;
     const float previousHeight = car.position.y;
     car.position += car.velocity * dt;
     car.heading = std::remainder(car.heading + car.yawRate * dt, tau);
     if (camp) {
         camp->collide(car.position, car.velocity, dt);
         placeOnCampSurface(car, asset, *camp);
+    } else if (course==Course::DustlineOval) {
+        collideOval(car,asset,previousPosition);
     } else if (zone) {
         glm::vec3 normal;
         const auto contact = zoneSurface(car.position, &normal);

@@ -217,8 +217,8 @@ private:
         unsigned slot = 0;
         unsigned indexOffset = 0;
         UINT64 used = 0;
-        std::array<glm::mat4, 6> transforms{};
-        std::array<UINT64, 6> transformFrames{};
+        std::array<glm::mat4, 8> transforms{};
+        std::array<UINT64, 8> transformFrames{};
     };
 
     struct Image {
@@ -653,10 +653,11 @@ void PathTracer::State::trace(const PathView& view, const std::vector<PathInstan
         const auto& surface = source->surface;
         const bool foliage = surface.foliageTransmission > 0.0f;
         const auto textureIndex = texture(source->baseColor, frame);
-        const auto tag = geometry.slot * 8 + item.movingSlot;
+        // Each moving mesh has four slots per car. Static meshes have their own descriptors.
+        const auto tag = geometry.slot * 8 + (item.movingSlot & 7u);
         D3D12_RAYTRACING_INSTANCE_DESC transform{};
         transform.InstanceID = static_cast<UINT>(gpuInstances_.size());
-        transform.InstanceMask = 0xff;
+        transform.InstanceMask = item.ghost ? 2 : 1;
         transform.AccelerationStructure = geometry.blas->GetGPUVirtualAddress();
         for (std::size_t r = 0; r < 3; ++r) {
             const auto values = row(item.model, r);
@@ -699,9 +700,9 @@ void PathTracer::State::trace(const PathView& view, const std::vector<PathInstan
     const Constants constants{
         glm::inverse(view.viewProjection), view.viewProjection, previous_.viewProjection,
         glm::vec4(view.eye, view.distance), glm::vec4(view.sun, view.night ? 1.0f : 0.0f),
-        glm::vec4(view.lights.direction, 0), view.lights.lamps, view.streetlights, glm::vec4(view.oval, 0), autobahnShape,
+        glm::vec4(view.lights.direction, 0), view.lights.lamps, view.streetlights, glm::vec4(view.oval, view.detailedTrack ? 1.f : 0.f), autobahnShape,
         {static_cast<float>(std::remainder(view.origin.x, autobahnRepeat)), static_cast<float>(view.origin.y), 0, 0},
-        glm::vec4(view.zone, 0),
+        glm::vec4(view.zone, view.ghostCoverage),
         {static_cast<unsigned>(width), static_cast<unsigned>(height), static_cast<unsigned>(serial_), historyMode},
         {static_cast<unsigned>(view.course), view.studio ? 1u : 0u, bank, view.samples}
     };
@@ -782,9 +783,10 @@ bool PathTracer::available()
     return supported;
 }
 
-std::shared_ptr<PathTracer> PathTracer::acquire()
+std::shared_ptr<PathTracer> PathTracer::acquire(bool secondView)
 {
-    static std::weak_ptr<PathTracer> active;
+    static std::array<std::weak_ptr<PathTracer>,2> views;
+    auto& active = views[secondView];
     if (!available()) return {};
     if (auto renderer = active.lock()) return renderer;
     try {
